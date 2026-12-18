@@ -1,4 +1,4 @@
-﻿import { randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type {
   ContentBlock,
   LLMProvider,
@@ -133,7 +133,7 @@ export async function runAgent(task: string, options: AgentOptions): Promise<Age
 
       const response = await options.provider.complete({
         system: options.system ?? DEFAULT_SYSTEM_PROMPT,
-        messages,
+        messages: [...messages],
         tools: definitions,
         signal: options.signal,
       });

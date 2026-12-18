@@ -1,4 +1,4 @@
-﻿import type { CompletionRequest, CompletionResponse, LLMProvider } from "./types.js";
+import type { CompletionRequest, CompletionResponse, LLMProvider } from "./types.js";
 
 const noUsage = { inputTokens: 0, outputTokens: 0 };
 
@@ -28,7 +28,7 @@ export class FakeProvider implements LLMProvider {
   }
 
   async complete(request: CompletionRequest): Promise<CompletionResponse> {
-    this.requests.push(request);
+    this.requests.push({ ...request, messages: [...request.messages] });
     const next = this.queue.shift();
     if (!next) throw new Error("FakeProvider script is empty");
     return next;
