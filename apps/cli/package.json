@@ -1,0 +1,21 @@
+﻿{
+  "name": "@platform/cli",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/main.js",
+    "test": "tsc -p tsconfig.json && node --test dist/cli.test.js"
+  },
+  "dependencies": {
+    "@platform/agent-core": "workspace:*",
+    "@platform/llm": "workspace:*",
+    "@platform/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "typescript": "^5.6.0"
+  }
+}
