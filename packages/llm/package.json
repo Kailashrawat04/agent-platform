@@ -1,4 +1,4 @@
-{
+﻿{
   "name": "@platform/llm",
   "version": "0.0.1",
   "type": "module",
@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.json && node --test dist/llm.test.js"
+    "test": "tsc -p tsconfig.json && node --test dist/llm.test.js dist/openai.test.js"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
@@ -17,3 +17,4 @@
     "@anthropic-ai/sdk": "^1.20.0"
   }
 }
+
