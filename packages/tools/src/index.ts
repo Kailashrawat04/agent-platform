@@ -1,10 +1,19 @@
-﻿import { editFileTool, listFilesTool, readFileTool, writeFileTool } from "./fs-tools.js";
+import { editFileTool, listFilesTool, readFileTool, writeFileTool } from "./fs-tools.js";
+import { runCommandTool } from "./command-tool.js";
+import { searchCodeTool } from "./search-tool.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 
 export * from "./types.js";
 export { resolveInWorkspace } from "./path.js";
 
-export const tools: Tool[] = [listFilesTool, readFileTool, writeFileTool, editFileTool];
+export const tools: Tool[] = [
+  listFilesTool,
+  readFileTool,
+  searchCodeTool,
+  writeFileTool,
+  editFileTool,
+  runCommandTool,
+];
 
 export function getTool(name: string): Tool | undefined {
   return tools.find((tool) => tool.name === name);

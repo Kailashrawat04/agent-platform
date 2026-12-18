@@ -36,6 +36,10 @@ export interface AgentOptions {
   policy?: Policy;
   onEvent?: (event: Event) => void;
   signal?: AbortSignal;
+  /** Use a caller-chosen session id, for example to key saved sessions and checkpoints. */
+  sessionId?: string;
+  /** Called with the absolute path just before a tool creates or changes a file. */
+  onBeforeWrite?: (absolutePath: string) => Promise<void>;
 }
 
 export interface AgentResult {
@@ -55,7 +59,7 @@ function isToolUse(block: ContentBlock): block is ToolUseBlock {
 }
 
 export async function runAgent(task: string, options: AgentOptions): Promise<AgentResult> {
-  const sessionId = randomUUID();
+  const sessionId = options.sessionId ?? randomUUID();
   const policy = options.policy ?? defaultPolicy;
   const maxIterations = options.maxIterations ?? 20;
   const definitions = tools.map(toToolDefinition);
@@ -118,7 +122,10 @@ export async function runAgent(task: string, options: AgentOptions): Promise<Age
 
     return completeCall(
       call.id,
-      await runTool(call.name, call.input, { workspace: options.workspace }),
+      await runTool(call.name, call.input, {
+        workspace: options.workspace,
+        onBeforeWrite: options.onBeforeWrite,
+      }),
     );
   };
 

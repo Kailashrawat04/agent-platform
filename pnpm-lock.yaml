@@ -23,6 +23,9 @@ importers:
       '@platform/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@platform/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
     devDependencies:
       '@types/node':
         specifier: ^20.14.0
@@ -72,6 +75,31 @@ importers:
         specifier: ^3.23.8
         version: 3.25.76
     devDependencies:
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+
+  packages/storage:
+    dependencies:
+      '@platform/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@platform/tools':
+        specifier: workspace:*
+        version: link:../tools
+      zod:
+        specifier: ^3.23.8
+        version: 3.25.76
+    devDependencies:
+      '@platform/agent-core':
+        specifier: workspace:*
+        version: link:../agent-core
+      '@platform/llm':
+        specifier: workspace:*
+        version: link:../llm
+      '@types/node':
+        specifier: ^20.14.0
+        version: 20.19.43
       typescript:
         specifier: ^5.6.0
         version: 5.9.3

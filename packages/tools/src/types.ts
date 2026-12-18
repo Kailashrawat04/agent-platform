@@ -1,9 +1,11 @@
-﻿import type { ZodTypeAny, z } from "zod";
+import type { ZodTypeAny, z } from "zod";
 
 export type PermissionClass = "read" | "write" | "execute" | "network";
 
 export interface ToolContext {
   workspace: string;
+  /** Called with the absolute path just before a tool creates or changes a file. */
+  onBeforeWrite?: (absolutePath: string) => Promise<void>;
 }
 
 export interface ToolResult {

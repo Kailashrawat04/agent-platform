@@ -1,23 +1,56 @@
-﻿import { mkdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { runAgent } from "@platform/agent-core";
 import type { ApprovalRequest } from "@platform/agent-core";
 import type { LLMProvider } from "@platform/llm";
+import { CheckpointJournal, SessionStore } from "@platform/storage";
 import { createProvider, isProviderName } from "./provider.js";
 import { formatEvent } from "./render.js";
 
 const USAGE = `Usage: node apps/cli/dist/main.js [options] "<task>"
 
 Options:
-  --provider <name>    demo (default), openrouter, or anthropic
-  --workspace <path>   folder the agent may read and change (default: ./agent-sandbox)
-  --max-steps <n>      stop after n model calls (default: 20)
-  --help               show this message
+  --provider <name>     demo (default), openrouter, or anthropic
+  --workspace <path>    folder the agent may read and change (default: ./agent-sandbox)
+  --data-dir <path>     where sessions and checkpoints are saved (default: ./.agent-data)
+  --max-steps <n>       stop after n model calls (default: 20)
+  --sessions            list saved sessions
+  --undo <session-id>   undo the file changes a session made
+  --help                show this message
 `;
 
 const MAX_INPUT_PREVIEW = 1000;
+
+async function listSessions(store: SessionStore): Promise<number> {
+  const sessions = await store.listSessions();
+  if (sessions.length === 0) {
+    console.log("No saved sessions.");
+    return 0;
+  }
+  for (const session of sessions) {
+    const when = new Date(session.startedAt).toLocaleString();
+    console.log(`${session.sessionId}  ${when}  ${session.status}  (${session.eventCount} events)`);
+  }
+  return 0;
+}
+
+async function undoSession(
+  journal: CheckpointJournal,
+  sessionId: string,
+  workspace: string,
+): Promise<number> {
+  const restored = await journal.undoSession(sessionId, workspace);
+  if (restored.length === 0) {
+    console.log("Nothing to undo for that session.");
+    return 0;
+  }
+  console.log(`Restored ${restored.length} file(s):`);
+  for (const file of restored) console.log(`  ${file}`);
+  return 0;
+}
 
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -25,7 +58,10 @@ async function main(): Promise<number> {
     options: {
       provider: { type: "string" },
       workspace: { type: "string" },
+      "data-dir": { type: "string" },
       "max-steps": { type: "string" },
+      sessions: { type: "boolean" },
+      undo: { type: "string" },
       help: { type: "boolean" },
     },
   });
@@ -34,6 +70,14 @@ async function main(): Promise<number> {
     console.log(USAGE);
     return 0;
   }
+
+  const dataDir = path.resolve(values["data-dir"] ?? ".agent-data");
+  const workspace = path.resolve(values.workspace ?? "agent-sandbox");
+  const store = new SessionStore(dataDir);
+  const journal = new CheckpointJournal(dataDir);
+
+  if (values.sessions) return listSessions(store);
+  if (values.undo !== undefined) return undoSession(journal, values.undo, workspace);
 
   const providerName = values.provider ?? "demo";
   if (!isProviderName(providerName)) {
@@ -55,7 +99,6 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  const workspace = path.resolve(values.workspace ?? "agent-sandbox");
   await mkdir(workspace, { recursive: true });
 
   let provider: LLMProvider;
@@ -93,26 +136,54 @@ async function main(): Promise<number> {
     }
   };
 
+  const sessionId = randomUUID();
+  let changedFiles = 0;
+  let storageWarned = false;
+
   try {
     const result = await runAgent(task, {
       provider,
       workspace,
+      sessionId,
       maxIterations: maxSteps,
       requestApproval,
       signal: controller.signal,
+      onBeforeWrite: (file) => {
+        changedFiles += 1;
+        return journal.recordFile(sessionId, file);
+      },
       onEvent: (event) => {
         const line = formatEvent(event);
         if (line) console.log(line);
+        store.append(event).catch((error: unknown) => {
+          if (storageWarned) return;
+          storageWarned = true;
+          console.error(`Warning: could not save the session: ${String(error)}`);
+        });
       },
     });
+    await store.flush();
     console.log(`\nStopped: ${result.stopped} after ${result.iterations} model call(s).`);
+    console.log(`Session: ${sessionId}`);
+    if (changedFiles > 0) {
+      console.log(
+        `Undo its file changes with: node apps/cli/dist/main.js --undo ${sessionId} --workspace "${workspace}"`,
+      );
+    }
     return result.stopped === "completed" ? 0 : 1;
   } catch (error) {
+    await store.flush();
     console.error(`\nError: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`Session: ${sessionId}`);
     return 1;
   } finally {
     rl.close();
   }
 }
 
-process.exitCode = await main();
+try {
+  process.exitCode = await main();
+} catch (error) {
+  console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+}

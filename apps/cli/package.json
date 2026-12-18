@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "@platform/cli",
   "version": "0.0.1",
   "private": true,
@@ -12,7 +12,8 @@
   "dependencies": {
     "@platform/agent-core": "workspace:*",
     "@platform/llm": "workspace:*",
-    "@platform/protocol": "workspace:*"
+    "@platform/protocol": "workspace:*",
+    "@platform/storage": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",

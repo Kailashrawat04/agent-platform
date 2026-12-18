@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "@platform/tools",
   "version": "0.0.1",
   "type": "module",
@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.json && node --test dist/tools.test.js"
+    "test": "tsc -p tsconfig.json && node --test dist/tools.test.js dist/more-tools.test.js"
   },
   "dependencies": {
     "zod": "^3.23.8"

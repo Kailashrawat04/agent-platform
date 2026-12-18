@@ -1,4 +1,4 @@
-﻿import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { resolveInWorkspace } from "./path.js";
@@ -62,6 +62,7 @@ export const writeFileTool = defineTool({
   }),
   async run({ path: file, content }, ctx) {
     const target = await resolveInWorkspace(ctx.workspace, file);
+    await ctx.onBeforeWrite?.(target);
     await mkdir(path.dirname(target), { recursive: true });
     try {
       await writeFile(target, content, { encoding: "utf8", flag: "wx" });
@@ -108,6 +109,7 @@ export const editFileTool = defineTool({
     }
 
     const updated = text.slice(0, first) + newText + text.slice(first + oldText.length);
+    await ctx.onBeforeWrite?.(target);
     await writeFile(target, usesCrlf ? updated.replace(/\n/g, "\r\n") : updated, "utf8");
     return `Edited ${file}`;
   },
