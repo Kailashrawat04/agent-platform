@@ -99,6 +99,26 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .item:focus-
 #approval pre { margin: 0 0 8px; padding: 8px; max-height: 180px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; font: 12px/1.4 var(--mono); white-space: pre-wrap; word-break: break-word; }
 #approval .controls { margin-top: 0; }
 
+#changes { margin: 12px 12px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+#changes-title { display: block; padding: 8px 12px; font-weight: 600; border-bottom: 1px solid var(--line); }
+#changes-list { max-height: 150px; overflow: auto; }
+.change { display: flex; align-items: center; gap: 8px; padding: 5px 12px; cursor: pointer; }
+.change:hover { background: var(--hover); }
+.change.active { background: var(--select); }
+.change-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { flex: none; padding: 0 7px; border: 1px solid var(--line); border-radius: 9px; font-size: 11px; color: var(--muted); }
+.badge.created { color: var(--ok); border-color: var(--ok); }
+.badge.modified { color: var(--editor); border-color: var(--editor); }
+#changes .hint { margin: 0; padding: 6px 12px 8px; font-size: 12px; }
+
+#diff { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; background: var(--panel); }
+#diff-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+#diff-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grow { flex: 1; }
+#diff-head button:not(.ghost) { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; }
+#diff-head button:not(.ghost):hover { background: var(--hover); }
+#diff-editor { flex: 1; min-height: 0; }
+
 #log { flex: 1; min-height: 0; overflow: auto; padding: 14px 12px 14px 16px; }
 .step { position: relative; padding: 0 0 14px 20px; white-space: pre-wrap; word-break: break-word; }
 .step::before { content: ""; position: absolute; left: 0; top: 5px; width: 9px; height: 9px; border-radius: 50%; background: var(--dot, var(--muted)); }
@@ -132,6 +152,15 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .item:focus-
     <div id="editor-wrap">
       <div id="editor"></div>
       <div id="empty"><p id="empty-text">Loading the editor...</p></div>
+      <div id="diff" hidden>
+        <div id="diff-head">
+          <span id="diff-title"></span>
+          <span class="grow"></span>
+          <button id="diff-revert" type="button">Revert this file</button>
+          <button id="diff-close" class="ghost" type="button">Close</button>
+        </div>
+        <div id="diff-editor"></div>
+      </div>
     </div>
   </main>
 
@@ -153,6 +182,11 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .item:focus-
         <button id="allow" class="primary" type="button">Allow</button>
         <button id="deny" type="button">Deny</button>
       </div>
+    </section>
+    <section id="changes" hidden aria-label="Files changed by the agent">
+      <span id="changes-title"></span>
+      <div id="changes-list"></div>
+      <p class="hint">Changes made by shell commands are not listed.</p>
     </section>
     <section id="log" aria-live="polite"></section>
   </aside>
@@ -182,6 +216,9 @@ const expanded = new Set();
 const open = new Map();
 let tabOrder = [];
 let activePath = null;
+let diffEditor = null;
+let diffModels = null;
+let diffPath = null;
 
 function headers() {
   return { "Content-Type": "application/json", "x-agent-token": token };
@@ -366,6 +403,7 @@ function showEditorOrHint() {
 }
 
 function activate(p) {
+  if (diffPath) closeDiff();
   const previous = activePath ? open.get(activePath) : null;
   if (previous && editor) previous.viewState = editor.saveViewState();
   activePath = p;
@@ -533,6 +571,122 @@ function createEditor() {
   darkQuery.addEventListener("change", () => monaco.editor.setTheme(themeName()));
 }
 
+/* ---------- changes and diff ---------- */
+
+function highlightChanges() {
+  for (const row of document.querySelectorAll("#changes-list .change")) {
+    row.classList.toggle("active", row.dataset.path === diffPath);
+  }
+}
+
+function disposeDiffModels() {
+  if (!diffModels) return;
+  for (const model of diffModels) model.dispose();
+  diffModels = null;
+}
+
+function closeDiff() {
+  diffPath = null;
+  $("diff").hidden = true;
+  if (diffEditor) diffEditor.setModel(null);
+  disposeDiffModels();
+  highlightChanges();
+  refreshStatus();
+}
+
+async function showDiff(file) {
+  if (!monaco) {
+    setStatus("The editor is still loading.", true);
+    return;
+  }
+  try {
+    const modified = await getJson("/api/file?path=" + encodeURIComponent(file.path));
+    const originalText =
+      file.status === "created" ? "" : (await getJson("/api/original?path=" + encodeURIComponent(file.path))).content;
+
+    if (!diffEditor) {
+      diffEditor = monaco.editor.createDiffEditor($("diff-editor"), {
+        automaticLayout: true,
+        readOnly: true,
+        originalEditable: false,
+        renderSideBySide: true,
+        ignoreTrimWhitespace: false,
+        renderOverviewRuler: false,
+        fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace',
+        fontSize: 13,
+        minimap: { enabled: false },
+        scrollBeyondLastLine: false
+      });
+    }
+
+    const originalModel = monaco.editor.createModel(
+      originalText,
+      undefined,
+      monaco.Uri.from({ scheme: "workspace-original", path: "/" + file.path })
+    );
+    const modifiedModel = monaco.editor.createModel(
+      modified.content,
+      undefined,
+      monaco.Uri.from({ scheme: "workspace-modified", path: "/" + file.path })
+    );
+    diffEditor.setModel({ original: originalModel, modified: modifiedModel });
+    disposeDiffModels();
+    diffModels = [originalModel, modifiedModel];
+
+    diffPath = file.path;
+    $("diff-title").textContent = file.path + (file.status === "created" ? " (new file)" : " (changed by the agent)");
+    $("diff-revert").textContent = file.status === "created" ? "Delete this file" : "Revert this file";
+    $("diff").hidden = false;
+    highlightChanges();
+    setStatus("Reviewing changes to " + file.path, false);
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+function renderChanges(files) {
+  if (diffPath && !files.some((file) => file.path === diffPath)) closeDiff();
+  $("changes").hidden = files.length === 0;
+  $("changes-title").textContent = files.length === 1 ? "1 file changed" : files.length + " files changed";
+
+  const list = $("changes-list");
+  list.textContent = "";
+  for (const file of files) {
+    const row = document.createElement("div");
+    row.className = "change";
+    row.dataset.path = file.path;
+    row.tabIndex = 0;
+
+    const badge = document.createElement("span");
+    badge.className = "badge " + file.status;
+    badge.textContent = file.status === "created" ? "new" : "edited";
+    const name = document.createElement("span");
+    name.className = "change-name";
+    name.textContent = file.path;
+    name.title = file.path;
+    row.append(badge, name);
+
+    row.addEventListener("click", () => showDiff(file));
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        showDiff(file);
+      }
+    });
+    list.append(row);
+  }
+  highlightChanges();
+}
+
+async function loadChanges() {
+  try {
+    const data = await getJson("/api/changes");
+    renderChanges(data.files);
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
 /* ---------- agent panel ---------- */
 
 function addStep(kind, text, label) {
@@ -593,6 +747,7 @@ function finish() {
   }
   $("undo").hidden = !sessionId;
   refreshWorkspace();
+  loadChanges();
 }
 
 function handle(event) {
@@ -648,6 +803,8 @@ $("compose").addEventListener("submit", async (submitEvent) => {
   log.textContent = "";
   toolCalls = {};
   $("undo").hidden = true;
+  closeDiff();
+  $("changes").hidden = true;
   hideApproval();
   setRunning(true);
   try {
@@ -664,6 +821,25 @@ $("allow").addEventListener("click", () => answer(true));
 $("deny").addEventListener("click", () => answer(false));
 $("provider").addEventListener("change", updateHint);
 $("refresh").addEventListener("click", refreshWorkspace);
+$("diff-close").addEventListener("click", closeDiff);
+
+$("diff-revert").addEventListener("click", async () => {
+  if (!diffPath) return;
+  const p = diffPath;
+  const question = $("diff-revert").textContent === "Delete this file"
+    ? "Delete " + p + "? The agent created it."
+    : "Revert " + p + " to how it was before the agent changed it?";
+  if (!confirm(question)) return;
+  try {
+    await api("/api/revert", { path: p });
+    closeDiff();
+    await refreshWorkspace();
+    await loadChanges();
+    setStatus("Reverted " + p, false);
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+});
 
 $("cancel").addEventListener("click", async () => {
   try {
@@ -679,6 +855,7 @@ $("undo").addEventListener("click", async () => {
     addStep("session", data.restored.length > 0 ? "Restored " + data.restored.length + " file(s)" : "Nothing to undo");
     $("undo").hidden = true;
     await refreshWorkspace();
+    await loadChanges();
   } catch (error) {
     addStep("error", error.message);
   }

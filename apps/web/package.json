@@ -7,7 +7,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js",
-    "test": "tsc -p tsconfig.json && node --test dist/files.test.js dist/static.test.js dist/api.test.js dist/server.test.js"
+    "test": "tsc -p tsconfig.json && node --test dist/files.test.js dist/static.test.js dist/api.test.js dist/changes.test.js dist/server.test.js"
   },
   "dependencies": {
     "@platform/agent-core": "workspace:*",

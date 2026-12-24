@@ -12,6 +12,7 @@ import type { LLMProvider, ProviderName } from "@platform/llm";
 import type { Event } from "@platform/protocol";
 import { CheckpointJournal, SessionStore } from "@platform/storage";
 import { z } from "zod";
+import { listChangedFiles, readOriginalText } from "./changes.js";
 import { FileError, MAX_EDITABLE_BYTES, listDirectory, readTextFile, saveTextFile } from "./files.js";
 import { renderPage } from "./page.js";
 import { findMonacoRoot, readStaticFile } from "./static.js";
@@ -49,6 +50,7 @@ const RunBody = z.object({
 const ApproveBody = z.object({ requestId: z.string().min(1), allow: z.boolean() });
 const UndoBody = z.object({ sessionId: z.string().min(1) });
 const SaveBody = z.object({ path: z.string().min(1).max(1000), content: z.string() });
+const RevertBody = z.object({ path: z.string().min(1).max(1000) });
 
 class HttpError extends Error {
   constructor(
@@ -271,6 +273,23 @@ export function createWebServer(options: WebServerOptions): WebServer {
     sendJson(res, 200, await saveTextFile(options.workspace, body.path, body.content));
   }
 
+  function sessionOrFail(): ActiveSession {
+    if (!current) throw new HttpError(404, "No session yet");
+    return current;
+  }
+
+  async function revertChange(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = parseBody(RevertBody, await readJson(req));
+    const session = sessionOrFail();
+    if (!session.finished) throw new HttpError(409, "Wait for the agent to finish before reverting");
+    try {
+      await journal.revertFile(session.id, options.workspace, body.path);
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : String(error));
+    }
+    sendJson(res, 200, { ok: true });
+  }
+
   async function serveEditorFile(
     req: IncomingMessage,
     res: ServerResponse,
@@ -346,6 +365,23 @@ export function createWebServer(options: WebServerOptions): WebServer {
       case "GET /api/file":
         sendJson(res, 200, await readTextFile(options.workspace, url.searchParams.get("path") ?? ""));
         return;
+      case "GET /api/changes":
+        sendJson(res, 200, {
+          files: current ? await listChangedFiles(journal, current.id, options.workspace) : [],
+        });
+        return;
+      case "GET /api/original":
+        sendJson(
+          res,
+          200,
+          await readOriginalText(
+            journal,
+            sessionOrFail().id,
+            options.workspace,
+            url.searchParams.get("path") ?? "",
+          ),
+        );
+        return;
       case "GET /api/events":
         openEventStream(req, res);
         return;
@@ -364,6 +400,9 @@ export function createWebServer(options: WebServerOptions): WebServer {
         return;
       case "POST /api/save":
         await saveFile(req, res);
+        return;
+      case "POST /api/revert":
+        await revertChange(req, res);
         return;
       default:
         throw new HttpError(404, "Not found");

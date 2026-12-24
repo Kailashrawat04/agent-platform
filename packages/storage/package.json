@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsc -p tsconfig.json && node --test dist/storage.test.js"
+    "test": "tsc -p tsconfig.json && node --test dist/storage.test.js dist/changes.test.js"
   },
   "dependencies": {
     "@platform/protocol": "workspace:*",

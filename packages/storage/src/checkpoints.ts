@@ -1,4 +1,4 @@
-import { appendFile, copyFile, mkdir, readFile, rm } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { resolveInWorkspace } from "@platform/tools";
 import { z } from "zod";
@@ -10,6 +10,13 @@ const JournalEntry = z.object({
   backup: z.string().regex(/^\d+$/).optional(),
 });
 type JournalEntry = z.infer<typeof JournalEntry>;
+
+export interface SessionChange {
+  /** Path relative to the workspace, with forward slashes. */
+  path: string;
+  /** False when the session created the file. */
+  existed: boolean;
+}
 
 /** Remembers what files looked like before the agent changed them, so a session can be undone. */
 export class CheckpointJournal {
@@ -71,5 +78,58 @@ export class CheckpointJournal {
 
     await rm(dir, { recursive: true, force: true });
     return [...restored];
+  }
+
+  /** Every file the session touched, and whether it existed before the session's first change. */
+  async listChanges(sessionId: string, workspace: string): Promise<SessionChange[]> {
+    const root = await realpath(workspace);
+    const changes = new Map<string, SessionChange>();
+
+    for (const entry of await this.readJournal(sessionId)) {
+      let target: string;
+      try {
+        target = await resolveInWorkspace(workspace, entry.path);
+      } catch {
+        continue;
+      }
+      const relative = path.relative(root, target).split(path.sep).join("/");
+      if (!changes.has(relative)) changes.set(relative, { path: relative, existed: entry.existed });
+    }
+    return [...changes.values()];
+  }
+
+  /** The file as it was before the session first changed it, or undefined if the session created it. */
+  async readOriginal(
+    sessionId: string,
+    workspace: string,
+    relativePath: string,
+  ): Promise<Buffer | undefined> {
+    const target = await resolveInWorkspace(workspace, relativePath);
+
+    for (const entry of await this.readJournal(sessionId)) {
+      let entryTarget: string;
+      try {
+        entryTarget = await resolveInWorkspace(workspace, entry.path);
+      } catch {
+        continue;
+      }
+      if (entryTarget !== target) continue;
+      if (!entry.existed || !entry.backup) return undefined;
+      return readFile(path.join(this.sessionDir(sessionId), "files", entry.backup));
+    }
+    throw new Error("That file was not changed in this session");
+  }
+
+  /** Put one file back as it was before the session first changed it. */
+  async revertFile(sessionId: string, workspace: string, relativePath: string): Promise<void> {
+    const original = await this.readOriginal(sessionId, workspace, relativePath);
+    const target = await resolveInWorkspace(workspace, relativePath);
+
+    if (original === undefined) {
+      await rm(target, { force: true });
+      return;
+    }
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, original);
   }
 }
