@@ -1,7 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { resolveInWorkspace } from "./path.js";
+import { isPrivateName, resolveInWorkspace } from "./path.js";
 import { defineTool } from "./types.js";
 
 const SKIP_DIRS = new Set([".git", "node_modules", "dist"]);
@@ -12,7 +12,7 @@ async function* walk(dir: string): AsyncGenerator<string> {
   const entries = await readdir(dir, { withFileTypes: true });
   entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
-    if (entry.isSymbolicLink()) continue;
+    if (entry.isSymbolicLink() || isPrivateName(entry.name)) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       if (!SKIP_DIRS.has(entry.name)) yield* walk(full);
@@ -56,7 +56,9 @@ export const searchCodeTool = defineTool({
     let truncated = false;
 
     for await (const file of files) {
-      if ((await stat(file)).size > MAX_FILE_BYTES) continue;
+      ctx.signal?.throwIfAborted();
+      const metadata = await stat(file);
+      if (metadata.nlink > 1 || metadata.size > MAX_FILE_BYTES) continue;
       const text = await readFile(file, "utf8");
       if (text.includes("\u0000")) continue;
 
@@ -75,9 +77,7 @@ export const searchCodeTool = defineTool({
     }
 
     if (matches.length === 0) return "No matches found";
-    const note = truncated
-      ? `\n...[stopped at ${maxResults} matches; narrow the pattern or path]`
-      : "";
+    const note = truncated ? `\n...[stopped at ${maxResults} matches; narrow the pattern or path]` : "";
     return matches.join("\n") + note;
   },
 });

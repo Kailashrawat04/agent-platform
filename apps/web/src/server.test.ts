@@ -148,10 +148,7 @@ test("an approved run creates the file and can be undone", { timeout: 15_000 }, 
   const { sessionId, events } = await runDemo(true);
 
   assert.equal(events.at(-1)?.type, "session.completed");
-  assert.equal(
-    await readFile(path.join(workspace, "web-demo.txt"), "utf8"),
-    "Hello from the demo agent!\n",
-  );
+  assert.equal(await readFile(path.join(workspace, "web-demo.txt"), "utf8"), "Hello from the demo agent!\n");
 
   const undone = await post("/api/undo", { sessionId });
   assert.equal(undone.status, 200);
@@ -166,9 +163,7 @@ test("a denied run writes nothing", { timeout: 15_000 }, async () => {
   assert.equal(events.at(-1)?.type, "session.completed");
   await assert.rejects(access(path.join(workspace, "web-demo.txt")));
   assert.ok(
-    events.some(
-      (event) => event.type === "tool.completed" && event.isError && /denied/.test(event.output),
-    ),
+    events.some((event) => event.type === "tool.completed" && event.isError && /denied/.test(event.output)),
   );
 });
 
@@ -184,3 +179,28 @@ test("undo rejects session ids that could escape the data folder", async () => {
   const response = await post("/api/undo", { sessionId: "../x" });
   assert.equal(response.status, 400);
 });
+
+test(
+  "restart restores history, supports follow-up and can undo a saved run",
+  { timeout: 15000 },
+  async () => {
+    const { sessionId } = await runDemo(true);
+    await app.close();
+    const { FakeProvider, textResponse } = await import("@platform/llm");
+    const model = new FakeProvider([textResponse("continued")]);
+    app = createWebServer({ token: TOKEN, workspace, dataDir, createProvider: () => model });
+    base = "http://127.0.0.1:" + (await app.start(0));
+    const read = (route: string) => fetch(base + route, { headers: { "x-agent-token": TOKEN } });
+    const history = await read("/api/sessions");
+    assert.match(await history.text(), new RegExp(sessionId));
+    assert.equal((await read("/api/session?sessionId=unknown")).status, 404);
+    assert.match(await (await read("/api/changes?sessionId=" + sessionId)).text(), /web-demo.txt/);
+    const response = await post("/api/run", { task: "continue", parentId: sessionId });
+    assert.equal(response.status, 202);
+    assert.match(await (await read("/api/events")).text(), /continued/);
+    assert.equal(model.requests[0]?.messages.length, 3);
+    assert.match(JSON.stringify(model.requests[0]?.messages[1]), /web-demo.txt/);
+    assert.equal((await post("/api/undo", { sessionId })).status, 200);
+    await assert.rejects(access(path.join(workspace, "web-demo.txt")));
+  },
+);

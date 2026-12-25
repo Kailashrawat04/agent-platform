@@ -5,6 +5,8 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { runTool } from "./index.js";
 import { truncateMiddle } from "./text.js";
+import { symlink } from "node:fs/promises";
+import { containerArgs } from "./command-tool.js";
 
 let workspace: string;
 
@@ -80,13 +82,17 @@ test("run_command returns the command output", async () => {
 });
 
 test("run_command runs inside the workspace", async () => {
-  const result = await runTool("run_command", { command: "node -e \"console.log(process.cwd())\"" }, { workspace });
+  const result = await runTool(
+    "run_command",
+    { command: 'node -e "console.log(process.cwd())"' },
+    { workspace },
+  );
   assert.equal(result.isError, false);
   assert.equal(await realpath(result.output.trim()), await realpath(workspace));
 });
 
 test("run_command reports a non-zero exit code as an error", async () => {
-  const result = await runTool("run_command", { command: "node -e \"process.exit(3)\"" }, { workspace });
+  const result = await runTool("run_command", { command: 'node -e "process.exit(3)"' }, { workspace });
   assert.equal(result.isError, true);
   assert.match(result.output, /exited with code 3/);
 });
@@ -94,7 +100,7 @@ test("run_command reports a non-zero exit code as an error", async () => {
 test("run_command stops a command that runs too long", async () => {
   const result = await runTool(
     "run_command",
-    { command: "node -e \"setTimeout(() => {}, 10000)\"", timeoutSeconds: 1 },
+    { command: 'node -e "setTimeout(() => {}, 10000)"', timeoutSeconds: 1 },
     { workspace },
   );
   assert.equal(result.isError, true);
@@ -122,4 +128,44 @@ test("truncateMiddle keeps the start and the end", () => {
   assert.ok(shortened.startsWith("a"));
   assert.ok(shortened.endsWith("z"));
   assert.match(shortened, /truncated/);
+});
+
+test("private files are excluded from listing, reading and search", async () => {
+  await writeFile(path.join(workspace, ".env.local"), "private value");
+  await mkdir(path.join(workspace, ".agent-data"));
+  await writeFile(path.join(workspace, ".agent-data", "history.txt"), "private value");
+  assert.equal((await runTool("list_files", {}, { workspace })).output, "(empty directory)");
+  assert.equal(
+    (await runTool("search_code", { pattern: "private" }, { workspace })).output,
+    "No matches found",
+  );
+  assert.ok((await runTool("read_file", { path: ".env.local" }, { workspace })).isError);
+});
+
+test("dangling symlink writes are refused", { skip: process.platform === "win32" }, async () => {
+  await symlink(path.join(workspace, "..", "missing.txt"), path.join(workspace, "dangling"));
+  const result = await runTool("write_file", { path: "dangling", content: "test" }, { workspace });
+  assert.match(result.output, /symbolic link/);
+});
+
+test("Docker receives a single command argument and a read-only mount", () => {
+  const args = containerArgs("example", workspace, "node -v && echo hi");
+  assert.ok(args.includes("--network=none"));
+  assert.ok(args.includes("--read-only"));
+  assert.ok(args.includes("--pull=never"));
+  assert.ok(args.includes("type=bind,source=" + workspace + ",target=/workspace,readonly"));
+  assert.deepEqual(args.slice(-3), ["sh", "-c", "node -v && echo hi"]);
+});
+
+test("aborting a running command stops it promptly", { timeout: 6000 }, async () => {
+  const controller = new AbortController();
+  const promise = runTool(
+    "run_command",
+    { command: 'node -e "setTimeout(() => {}, 20000)"' },
+    { workspace, signal: controller.signal },
+  );
+  setTimeout(() => controller.abort(), 200);
+  const result = await promise;
+  assert.ok(result.isError);
+  assert.match(result.output, /abort/i);
 });

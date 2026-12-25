@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { runAgent } from "@platform/agent-core";
 import { FakeProvider, textResponse, toolUseResponse } from "@platform/llm";
 import type { Event } from "@platform/protocol";
-import { CheckpointJournal, SessionStore } from "./index.js";
+import { CheckpointJournal, prepareLocations, SessionStore } from "./index.js";
 
 let dataDir: string;
 let workspace: string;
@@ -166,4 +166,49 @@ test("an agent session can be undone end to end", async () => {
 
   assert.equal(await readFile(existing, "utf8"), "one");
   await assert.rejects(access(created));
+});
+
+test("follow-ups only include completed turns in the same workspace and provider", async () => {
+  const store = new SessionStore(dataDir);
+  for (const id of ["one", "two"]) {
+    await store.append({
+      type: "session.started",
+      sessionId: id,
+      workspace,
+      provider: "compatible",
+      task: "question " + id,
+      parentId: id === "one" ? undefined : "one",
+      timestamp: 1,
+    });
+    await store.append({ type: "agent.message", text: "intermediate", sessionId: id, timestamp: 2 });
+    await store.append({ type: "agent.message", text: "answer " + id, sessionId: id, timestamp: 3 });
+    await store.append(completed(id, 4));
+  }
+  assert.deepEqual(await store.history("two", workspace, "compatible"), [
+    { task: "question one", reply: "answer one" },
+    { task: "question two", reply: "answer two" },
+  ]);
+  assert.deepEqual(await store.listSessions("another"), []);
+  await assert.rejects(store.history("two", "another", "compatible"), /workspace/);
+  await assert.rejects(store.history("two", workspace, "anthropic"), /original provider/);
+});
+
+test("undo checks all latest versions before restoring any file", async () => {
+  const journal = new CheckpointJournal(dataDir);
+  const one = path.join(workspace, "one");
+  const two = path.join(workspace, "two");
+  await journal.recordFile("demo", one, "agent");
+  await writeFile(one, "agent");
+  await journal.recordFile("demo", two, "agent");
+  await writeFile(two, "later user edit");
+  await assert.rejects(journal.undoSession("demo", workspace), /changed after/);
+  await assert.rejects(journal.revertFile("demo", workspace, "two"), /changed after/);
+  assert.equal(await readFile(one, "utf8"), "agent");
+  assert.equal(await readFile(two, "utf8"), "later user edit");
+});
+
+test("session storage cannot be placed in a model-readable subfolder", async () => {
+  await assert.rejects(prepareLocations(workspace, path.join(workspace, "logs")), /data-dir/);
+  const safe = await prepareLocations(workspace, path.join(workspace, ".agent-data"));
+  assert.equal(path.basename(safe.dataDir), ".agent-data");
 });

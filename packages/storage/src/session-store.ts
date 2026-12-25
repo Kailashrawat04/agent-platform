@@ -7,6 +7,10 @@ export interface SessionSummary {
   sessionId: string;
   startedAt: number;
   eventCount: number;
+  task?: string;
+  workspace?: string;
+  provider?: string;
+  parentId?: string;
   status: "completed" | "failed" | "running";
 }
 
@@ -50,8 +54,50 @@ export class SessionStore {
       .map((line) => Event.parse(JSON.parse(line)));
   }
 
+  /** Only scoped sessions can be exposed by the web UI or sent on a follow-up. */
+  async scopedEvents(sessionId: string, workspace: string): Promise<Event[]> {
+    const events = await this.readEvents(sessionId);
+    const first = events[0];
+    if (
+      first?.type !== "session.started" ||
+      first.workspace !== workspace ||
+      events.some((event) => event.sessionId !== sessionId)
+    ) {
+      throw new Error("Session is unavailable in this workspace");
+    }
+    return events;
+  }
+
+  async history(sessionId: string, workspace: string, provider: string) {
+    const turns: Array<{ task: string; reply: string }> = [];
+    const seen = new Set<string>();
+    let id: string | undefined = sessionId;
+    while (id && turns.length < 12 && !seen.has(id)) {
+      seen.add(id);
+      const events = await this.scopedEvents(id, workspace);
+      const first: Event | undefined = events[0];
+      if (
+        first?.type !== "session.started" ||
+        !first.task ||
+        first.provider !== provider ||
+        events.at(-1)?.type !== "session.completed"
+      ) {
+        throw new Error("Continue a completed session with its original provider");
+      }
+      const final = events
+        .slice()
+        .reverse()
+        .find((event) => event.type === "agent.message");
+      if (final?.type !== "agent.message") throw new Error("Missing final response");
+      turns.unshift({ task: first.task, reply: final.text });
+      id = first.parentId;
+    }
+    return turns;
+  }
+
   /** Saved sessions, newest first. Unreadable sessions are skipped. */
-  async listSessions(): Promise<SessionSummary[]> {
+  async listSessions(workspace?: string): Promise<SessionSummary[]> {
+    await this.flush();
     let ids: string[];
     try {
       ids = await readdir(path.join(this.root, "sessions"));
@@ -67,7 +113,13 @@ export class SessionStore {
         const first = events[0];
         const last = events.at(-1);
         if (!first || !last) continue;
+        const meta = first.type === "session.started" ? first : undefined;
+        if (workspace && meta?.workspace !== workspace) continue;
         summaries.push({
+          task: meta?.task,
+          workspace: meta?.workspace,
+          provider: meta?.provider,
+          parentId: meta?.parentId,
           sessionId,
           startedAt: first.timestamp,
           eventCount: events.length,

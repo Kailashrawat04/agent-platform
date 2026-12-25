@@ -1,12 +1,23 @@
-﻿{
+{
   "name": "agent-platform",
   "private": true,
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm build && pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "start": "node apps/web/dist/main.js",
+    "dev": "pnpm build && pnpm start",
+    "cli": "node apps/cli/dist/main.js",
+    "parallel": "node apps/cli/dist/parallel.js",
+    "smoke": "node packages/llm/dist/check.js",
+    "bundle": "pnpm build && node scripts/bundle.mjs"
   },
   "devDependencies": {
-    "typescript": "^5.6.0"
-  }
+    "typescript": "^5.6.0",
+    "esbuild": "0.25.12"
+  },
+  "packageManager": "pnpm@11.25.0"
 }

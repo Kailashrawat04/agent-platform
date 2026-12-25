@@ -109,3 +109,26 @@ test("the editor route refuses traversal", async () => {
     assert.ok(status === 404 || status === 401, `${requested} returned ${status}`);
   }
 });
+
+test("conditional saves reject stale content and creating over an existing file", async () => {
+  const file = path.join(workspace, "a.txt");
+  await writeFile(file, "existing");
+  for (const expected of [null, "old"]) {
+    assert.equal((await post("/api/save", { path: "a.txt", content: "lost", expected })).status, 409);
+  }
+  assert.equal(await readFile(file, "utf8"), "existing");
+  assert.equal(
+    (await post("/api/save", { path: "a.txt", content: "new", expected: "existing" })).status,
+    200,
+  );
+  assert.equal(await readFile(file, "utf8"), "new");
+});
+
+test("racing start requests can only claim one active run", async () => {
+  const calls = await Promise.all([post("/api/run", { task: "demo" }), post("/api/run", { task: "demo2" })]);
+  assert.deepEqual(calls.map((r) => r.status).sort(), [202, 409]);
+  assert.equal((await post("/api/cancel?sessionId=other", {})).status, 409);
+  assert.equal((await post("/api/cancel", {})).status, 200);
+  const events = await (await get("/api/events")).text();
+  assert.match(events, /Cancelled/);
+});

@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "@platform/protocol",
   "version": "0.0.1",
   "type": "module",
@@ -6,7 +6,8 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "zod": "^3.23.8"

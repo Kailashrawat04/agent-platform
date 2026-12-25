@@ -4,8 +4,10 @@ export type PermissionClass = "read" | "write" | "execute" | "network";
 
 export interface ToolContext {
   workspace: string;
+  signal?: AbortSignal;
+  isolated?: boolean;
   /** Called with the absolute path just before a tool creates or changes a file. */
-  onBeforeWrite?: (absolutePath: string) => Promise<void>;
+  onBeforeWrite?: (absolutePath: string, nextContent: string) => Promise<void>;
 }
 
 export interface ToolResult {

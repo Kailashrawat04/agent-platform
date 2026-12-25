@@ -2,12 +2,8 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { runAgent } from "@platform/agent-core";
-import {
-  PROVIDER_NAMES,
-  createProvider as defaultCreateProvider,
-  isProviderName,
-} from "@platform/llm";
+import { runAgent, type Turn } from "@platform/agent-core";
+import { PROVIDER_NAMES, createProvider as defaultCreateProvider, isProviderName } from "@platform/llm";
 import type { LLMProvider, ProviderName } from "@platform/llm";
 import type { Event } from "@platform/protocol";
 import { CheckpointJournal, SessionStore } from "@platform/storage";
@@ -18,7 +14,7 @@ import { renderPage } from "./page.js";
 import { findMonacoRoot, readStaticFile } from "./static.js";
 
 const MAX_BODY_BYTES = 100_000;
-const MAX_SAVE_BODY_BYTES = 2 * MAX_EDITABLE_BYTES;
+const MAX_SAVE_BODY_BYTES = 12 * MAX_EDITABLE_BYTES + 8000;
 
 const SECURITY_HEADERS = {
   "Cache-Control": "no-store",
@@ -43,14 +39,20 @@ const PAGE_CSP = [
 /** Editor files are served from /s/<token>/monaco/..., so the token travels in the path. */
 const EDITOR_ROUTE = /^\/s\/([^/]+)\/monaco\/(.*)$/;
 
+const Id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
 const RunBody = z.object({
   task: z.string().trim().min(1).max(4000),
   provider: z.string().optional(),
+  parentId: Id.optional(),
 });
 const ApproveBody = z.object({ requestId: z.string().min(1), allow: z.boolean() });
-const UndoBody = z.object({ sessionId: z.string().min(1) });
-const SaveBody = z.object({ path: z.string().min(1).max(1000), content: z.string() });
-const RevertBody = z.object({ path: z.string().min(1).max(1000) });
+const UndoBody = z.object({ sessionId: Id });
+const SaveBody = z.object({
+  path: z.string().min(1).max(1000),
+  content: z.string(),
+  expected: z.string().nullable().optional(),
+});
+const RevertBody = z.object({ sessionId: Id.optional(), path: z.string().min(1).max(1000) });
 
 class HttpError extends Error {
   constructor(
@@ -81,6 +83,7 @@ export interface WebServerOptions {
   workspace: string;
   dataDir: string;
   defaultProvider?: ProviderName;
+  shell?: "off" | "ask" | "docker";
   createProvider?: (name: ProviderName) => LLMProvider;
   /** Folder holding the editor's browser build. Found automatically when left out. */
   monacoRoot?: string;
@@ -155,10 +158,37 @@ export function createWebServer(options: WebServerOptions): WebServer {
   let monacoRoot = options.monacoRoot;
   let current: ActiveSession | undefined;
 
-  async function runSession(session: ActiveSession, task: string, provider: LLMProvider): Promise<void> {
+  let changing = false;
+  async function saved(id: string) {
+    if (current?.id === id) return current.events;
+    try {
+      return await store.scopedEvents(id, options.workspace);
+    } catch {
+      throw new HttpError(404, "Unknown session in this workspace");
+    }
+  }
+  async function selected(url: URL) {
+    const id = url.searchParams.get("sessionId");
+    if (!id) return current?.id;
+    await saved(id);
+    return id;
+  }
+
+  async function runSession(
+    session: ActiveSession,
+    task: string,
+    provider: LLMProvider,
+    providerName: ProviderName,
+    history: Turn[],
+    parentId?: string,
+  ): Promise<void> {
     try {
       await runAgent(task, {
         provider,
+        providerName,
+        history,
+        parentId,
+        shell: options.shell ?? "off",
         workspace: options.workspace,
         sessionId: session.id,
         signal: session.controller.signal,
@@ -169,19 +199,21 @@ export function createWebServer(options: WebServerOptions): WebServer {
               resolve(false);
               return;
             }
+            const cancel = () => settle(false);
             const settle = (allow: boolean): void => {
+              signal.removeEventListener("abort", cancel);
               if (session.pending?.requestId === request.requestId) session.pending = undefined;
               resolve(allow);
             };
             session.pending = { requestId: request.requestId, resolve: settle };
-            signal.addEventListener("abort", () => settle(false), { once: true });
+            signal.addEventListener("abort", cancel, { once: true });
           }),
-        onBeforeWrite: (file) => journal.recordFile(session.id, file),
+        onBeforeWrite: (file, next) => journal.recordFile(session.id, file, next),
         onEvent: (event) => {
           session.events.push(event);
           const line = `data: ${JSON.stringify(event)}\n\n`;
           for (const listener of session.listeners) listener.write(line);
-          store.append(event).catch(() => undefined);
+          store.append(event).catch(() => console.error("Could not save session", session.id));
         },
       });
     } catch {
@@ -201,6 +233,18 @@ export function createWebServer(options: WebServerOptions): WebServer {
 
     const providerName = body.provider ?? defaultProvider;
     if (!isProviderName(providerName)) throw new HttpError(400, `Unknown provider: ${providerName}`);
+    let history: Turn[] = [];
+    if (body.parentId) {
+      await store.flush();
+      try {
+        history = await store.history(body.parentId, options.workspace, providerName);
+      } catch {
+        throw new HttpError(
+          400,
+          "Continue a completed session from this workspace with its original provider.",
+        );
+      }
+    }
     let provider: LLMProvider;
     try {
       provider = createProvider(providerName);
@@ -219,7 +263,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
       finished: false,
     };
     current = session;
-    session.done = runSession(session, body.task, provider);
+    session.done = runSession(session, body.task, provider, providerName, history, body.parentId);
     sendJson(res, 202, { sessionId: session.id });
   }
 
@@ -256,6 +300,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
     if (current && !current.finished) {
       throw new HttpError(409, "Wait for the run to finish before undoing");
     }
+    await saved(body.sessionId);
     let restored: string[];
     try {
       restored = await journal.undoSession(body.sessionId, options.workspace);
@@ -270,20 +315,18 @@ export function createWebServer(options: WebServerOptions): WebServer {
     if (current && !current.finished) {
       throw new HttpError(409, "Wait for the agent to finish before saving");
     }
-    sendJson(res, 200, await saveTextFile(options.workspace, body.path, body.content));
-  }
-
-  function sessionOrFail(): ActiveSession {
-    if (!current) throw new HttpError(404, "No session yet");
-    return current;
+    sendJson(res, 200, await saveTextFile(options.workspace, body.path, body.content, body.expected));
   }
 
   async function revertChange(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = parseBody(RevertBody, await readJson(req));
-    const session = sessionOrFail();
-    if (!session.finished) throw new HttpError(409, "Wait for the agent to finish before reverting");
+    const id = body.sessionId ?? current?.id;
+    if (!id) throw new HttpError(404, "No session yet");
+    await saved(id);
+    if (current && !current.finished)
+      throw new HttpError(409, "Wait for the agent to finish before reverting");
     try {
-      await journal.revertFile(session.id, options.workspace, body.path);
+      await journal.revertFile(id, options.workspace, body.path);
     } catch (error) {
       throw new HttpError(400, error instanceof Error ? error.message : String(error));
     }
@@ -339,6 +382,18 @@ export function createWebServer(options: WebServerOptions): WebServer {
     const method = req.method ?? "GET";
     if (method === "POST") checkOrigin(req);
 
+    const mutex =
+      method === "POST" && ["/api/run", "/api/undo", "/api/revert", "/api/save"].includes(url.pathname);
+    if (mutex && changing) throw new HttpError(409, "Another workspace operation is in progress");
+    if (mutex) changing = true;
+    try {
+      await route(req, res, method, url);
+    } finally {
+      if (mutex) changing = false;
+    }
+  }
+
+  async function route(req: IncomingMessage, res: ServerResponse, method: string, url: URL) {
     switch (`${method} ${url.pathname}`) {
       case "GET /":
         res.writeHead(200, {
@@ -352,11 +407,21 @@ export function createWebServer(options: WebServerOptions): WebServer {
         sendJson(res, 200, {
           workspace: options.workspace,
           providers: PROVIDER_NAMES,
+          shell: options.shell ?? "off",
           defaultProvider,
           sessionId: current?.id,
           running: current ? !current.finished : false,
         });
         return;
+      case "GET /api/sessions":
+        sendJson(res, 200, { sessions: await store.listSessions(options.workspace) });
+        return;
+      case "GET /api/session": {
+        const id = url.searchParams.get("sessionId") ?? current?.id;
+        if (!id) throw new HttpError(404, "No session yet");
+        sendJson(res, 200, { events: await saved(id), running: current?.id === id && !current.finished });
+        return;
+      }
       case "GET /api/tree":
         sendJson(res, 200, {
           entries: await listDirectory(options.workspace, url.searchParams.get("path") ?? ""),
@@ -365,24 +430,25 @@ export function createWebServer(options: WebServerOptions): WebServer {
       case "GET /api/file":
         sendJson(res, 200, await readTextFile(options.workspace, url.searchParams.get("path") ?? ""));
         return;
-      case "GET /api/changes":
-        sendJson(res, 200, {
-          files: current ? await listChangedFiles(journal, current.id, options.workspace) : [],
-        });
+      case "GET /api/changes": {
+        const id = await selected(url);
+        sendJson(res, 200, { files: id ? await listChangedFiles(journal, id, options.workspace) : [] });
         return;
-      case "GET /api/original":
+      }
+      case "GET /api/original": {
+        const id = await selected(url);
+        if (!id) throw new HttpError(404, "No session yet");
         sendJson(
           res,
           200,
-          await readOriginalText(
-            journal,
-            sessionOrFail().id,
-            options.workspace,
-            url.searchParams.get("path") ?? "",
-          ),
+          await readOriginalText(journal, id, options.workspace, url.searchParams.get("path") ?? ""),
         );
         return;
+      }
       case "GET /api/events":
+        if (url.searchParams.has("sessionId") && url.searchParams.get("sessionId") !== current?.id) {
+          throw new HttpError(409, "A different session is active");
+        }
         openEventStream(req, res);
         return;
       case "POST /api/run":
@@ -392,6 +458,9 @@ export function createWebServer(options: WebServerOptions): WebServer {
         await answerApproval(req, res);
         return;
       case "POST /api/cancel":
+        if (url.searchParams.has("sessionId") && url.searchParams.get("sessionId") !== current?.id) {
+          throw new HttpError(409, "A different session is active");
+        }
         current?.controller.abort();
         sendJson(res, 200, { ok: true });
         return;

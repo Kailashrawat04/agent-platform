@@ -4,7 +4,7 @@ import { searchCodeTool } from "./search-tool.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 
 export * from "./types.js";
-export { resolveInWorkspace } from "./path.js";
+export { resolveInWorkspace, isPrivateName, PrivatePathError } from "./path.js";
 
 export const tools: Tool[] = [
   listFilesTool,
@@ -20,11 +20,7 @@ export function getTool(name: string): Tool | undefined {
 }
 
 /** Validate input, run a tool, and turn any failure into a result the model can read. */
-export async function runTool(
-  name: string,
-  rawInput: unknown,
-  ctx: ToolContext,
-): Promise<ToolResult> {
+export async function runTool(name: string, rawInput: unknown, ctx: ToolContext): Promise<ToolResult> {
   const tool = getTool(name);
   if (!tool) return { output: `Unknown tool: ${name}`, isError: true };
 

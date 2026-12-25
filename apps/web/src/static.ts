@@ -19,6 +19,15 @@ export interface StaticFile {
 
 /** Find the browser-ready (AMD) build of the Monaco editor inside node_modules. */
 export async function findMonacoRoot(): Promise<string> {
+  const portable = path.join(import.meta.dirname, "monaco");
+  if (
+    await stat(path.join(portable, "vs", "loader.js")).then(
+      (info) => info.isFile(),
+      () => false,
+    )
+  ) {
+    return portable;
+  }
   const nodeRequire = createRequire(import.meta.url);
 
   let entry: string;

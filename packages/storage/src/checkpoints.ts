@@ -1,4 +1,5 @@
-import { appendFile, copyFile, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { appendFile, copyFile, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { resolveInWorkspace } from "@platform/tools";
 import { z } from "zod";
@@ -7,6 +8,7 @@ import { assertSafeId } from "./ids.js";
 const JournalEntry = z.object({
   path: z.string(),
   existed: z.boolean(),
+  expected: z.string().optional(),
   backup: z.string().regex(/^\d+$/).optional(),
 });
 type JournalEntry = z.infer<typeof JournalEntry>;
@@ -42,7 +44,7 @@ export class CheckpointJournal {
   }
 
   /** Save the current state of a file. Call this just before the file is created or changed. */
-  async recordFile(sessionId: string, absolutePath: string): Promise<void> {
+  async recordFile(sessionId: string, absolutePath: string, nextContent?: string): Promise<void> {
     const dir = this.sessionDir(sessionId);
     const filesDir = path.join(dir, "files");
     await mkdir(filesDir, { recursive: true });
@@ -56,28 +58,53 @@ export class CheckpointJournal {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       entry = { path: absolutePath, existed: false };
     }
+    if (nextContent !== undefined) entry.expected = createHash("sha256").update(nextContent).digest("hex");
     await appendFile(path.join(dir, "journal.jsonl"), `${JSON.stringify(entry)}\n`, "utf8");
   }
 
-  /** Put every recorded file back as it was, newest change first. Returns the files touched. */
-  async undoSession(sessionId: string, workspace: string): Promise<string[]> {
-    const dir = this.sessionDir(sessionId);
+  /** Prepare all restores first, so a conflict in one file blocks the whole undo. */
+  private async plan(sessionId: string, workspace: string, only?: string) {
     const entries = await this.readJournal(sessionId);
-    const restored = new Set<string>();
-
-    for (const entry of [...entries].reverse()) {
+    const files = new Map<string, { first: JournalEntry; last: JournalEntry }>();
+    for (const entry of entries) {
       const target = await resolveInWorkspace(workspace, entry.path);
-      if (entry.existed && entry.backup) {
-        await mkdir(path.dirname(target), { recursive: true });
-        await copyFile(path.join(dir, "files", entry.backup), target);
-      } else {
-        await rm(target, { force: true });
-      }
-      restored.add(target);
+      if (path.resolve(entry.path) !== target) throw new Error("Checkpoint path changed");
+      if (only && only !== target) continue;
+      files.set(target, { first: files.get(target)?.first ?? entry, last: entry });
     }
+    if (only && !files.size) throw new Error("That file was not changed in this session");
+    const restores: Array<() => Promise<void>> = [];
+    for (const [target, { first, last }] of files) {
+      const backup = first.backup && path.join(this.sessionDir(sessionId), "files", first.backup);
+      if (first.existed && !backup) throw new Error("Missing file backup");
+      const original = backup ? await readFile(backup) : undefined;
+      const current = await readFile(target).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return undefined;
+      });
+      if (original ? current?.equals(original) : !current) continue;
+      if (
+        last.expected &&
+        (!current || createHash("sha256").update(current).digest("hex") !== last.expected)
+      ) {
+        throw new Error(
+          `Cannot restore ${path.basename(target)} because it changed after the agent wrote it.`,
+        );
+      }
+      restores.push(async () => {
+        if (!backup) return rm(target, { force: true });
+        await mkdir(path.dirname(target), { recursive: true });
+        await copyFile(backup, target);
+      });
+    }
+    return { restores, paths: [...files.keys()] };
+  }
 
-    await rm(dir, { recursive: true, force: true });
-    return [...restored];
+  async undoSession(sessionId: string, workspace: string): Promise<string[]> {
+    const { restores, paths } = await this.plan(sessionId, workspace);
+    for (const restore of restores) await restore();
+    await rm(this.sessionDir(sessionId), { recursive: true, force: true });
+    return paths;
   }
 
   /** Every file the session touched, and whether it existed before the session's first change. */
@@ -122,14 +149,8 @@ export class CheckpointJournal {
 
   /** Put one file back as it was before the session first changed it. */
   async revertFile(sessionId: string, workspace: string, relativePath: string): Promise<void> {
-    const original = await this.readOriginal(sessionId, workspace, relativePath);
     const target = await resolveInWorkspace(workspace, relativePath);
-
-    if (original === undefined) {
-      await rm(target, { force: true });
-      return;
-    }
-    await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, original);
+    const { restores } = await this.plan(sessionId, workspace, target);
+    for (const restore of restores) await restore();
   }
 }

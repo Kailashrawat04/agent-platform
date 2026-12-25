@@ -1,161 +1,61 @@
+import { STYLES } from "./styles.js";
+
 const PAGE = String.raw`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agent platform</title>
-<style>
-:root {
-  color-scheme: light dark;
-  --bg: #f3f4f7;
-  --panel: #ffffff;
-  --line: #d9dde4;
-  --text: #1d2430;
-  --muted: #647082;
-  --editor: #5b50b8;
-  --agent: #0f7f86;
-  --on-agent: #ffffff;
-  --ok: #1d7a43;
-  --bad: #b3261e;
-  --hover: rgba(29, 36, 48, 0.06);
-  --select: rgba(91, 80, 184, 0.14);
-  --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --mono: "Cascadia Code", "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #12161c;
-    --panel: #181d25;
-    --line: #2a313d;
-    --text: #d6dce5;
-    --muted: #8b96a5;
-    --editor: #a094f0;
-    --agent: #4fc3c8;
-    --on-agent: #0b1d1f;
-    --ok: #5cc98a;
-    --bad: #f2877f;
-    --hover: rgba(214, 220, 229, 0.07);
-    --select: rgba(160, 148, 240, 0.2);
-  }
-}
-* { box-sizing: border-box; }
-html, body { height: 100%; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--ui); overflow: hidden; }
-[hidden] { display: none !important; }
-button, select, textarea { font: inherit; color: inherit; }
-button:focus-visible, select:focus-visible, textarea:focus-visible, .item:focus-visible, .tab:focus-visible {
-  outline: 2px solid var(--editor);
-  outline-offset: -2px;
-}
-
-#app {
-  display: grid;
-  height: 100%;
-  grid-template-columns: 240px minmax(0, 1fr) 380px;
-  grid-template-rows: 38px minmax(0, 1fr) 26px;
-  grid-template-areas: "top top top" "files center agent" "status status status";
-}
-@media (max-width: 1100px) { #app { grid-template-columns: 200px minmax(0, 1fr) 320px; } }
-
-#top { grid-area: top; display: flex; align-items: baseline; gap: 14px; padding: 9px 14px 0; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }
-#top h1 { margin: 0; font-size: 13px; font-weight: 650; white-space: nowrap; }
-#workspace { color: var(--muted); font-family: var(--mono); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-#files { grid-area: files; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
-.panel-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 6px 12px; color: var(--muted); font-weight: 600; }
-.ghost { border: 0; background: transparent; color: var(--muted); padding: 2px 8px; border-radius: 6px; cursor: pointer; }
-.ghost:hover { background: var(--hover); color: var(--text); }
-#tree { flex: 1; overflow: auto; padding-bottom: 12px; }
-.item { display: flex; align-items: center; gap: 4px; height: 24px; padding-right: 8px; cursor: pointer; white-space: nowrap; user-select: none; }
-.item:hover { background: var(--hover); }
-.item.active { background: var(--select); }
-.item .arrow { flex: 0 0 14px; text-align: center; color: var(--muted); font-size: 10px; }
-.note { padding: 8px 12px; color: var(--muted); }
-
-#center { grid-area: center; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); }
-#tabs { display: flex; overflow-x: auto; min-height: 34px; background: var(--bg); border-bottom: 1px solid var(--line); }
-.tab { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; border-right: 1px solid var(--line); color: var(--muted); cursor: pointer; white-space: nowrap; }
-.tab:hover { color: var(--text); }
-.tab.active { background: var(--panel); color: var(--text); }
-.tab.active::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--editor); }
-.tab .dirty { color: var(--editor); }
-.tab .close { width: 20px; height: 20px; border: 0; border-radius: 4px; background: transparent; cursor: pointer; font-size: 15px; line-height: 1; color: inherit; }
-.tab .close:hover { background: var(--hover); }
-#editor-wrap { position: relative; flex: 1; min-height: 0; }
-#editor { position: absolute; inset: 0; }
-#empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; color: var(--muted); }
-
-#agent { grid-area: agent; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); }
-#compose { padding: 12px; border-bottom: 1px solid var(--line); }
-#compose textarea { display: block; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); resize: vertical; min-height: 64px; max-height: 240px; }
-.controls { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.controls button, .controls select { padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; }
-.controls button:hover { background: var(--hover); }
-.controls button:disabled, .controls select:disabled { opacity: 0.5; cursor: not-allowed; }
-.controls button.primary { background: var(--agent); border-color: var(--agent); color: var(--on-agent); font-weight: 600; }
-.hint { margin: 8px 0 0; color: var(--muted); }
-#approval { margin: 12px; padding: 12px; border: 1px solid var(--agent); border-radius: 8px; background: var(--panel); }
-#approval p { margin: 0 0 6px; font-weight: 600; }
-#approval pre { margin: 0 0 8px; padding: 8px; max-height: 180px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; font: 12px/1.4 var(--mono); white-space: pre-wrap; word-break: break-word; }
-#approval .controls { margin-top: 0; }
-
-#changes { margin: 12px 12px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
-#changes-title { display: block; padding: 8px 12px; font-weight: 600; border-bottom: 1px solid var(--line); }
-#changes-list { max-height: 150px; overflow: auto; }
-.change { display: flex; align-items: center; gap: 8px; padding: 5px 12px; cursor: pointer; }
-.change:hover { background: var(--hover); }
-.change.active { background: var(--select); }
-.change-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.badge { flex: none; padding: 0 7px; border: 1px solid var(--line); border-radius: 9px; font-size: 11px; color: var(--muted); }
-.badge.created { color: var(--ok); border-color: var(--ok); }
-.badge.modified { color: var(--editor); border-color: var(--editor); }
-#changes .hint { margin: 0; padding: 6px 12px 8px; font-size: 12px; }
-
-#diff { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; background: var(--panel); }
-#diff-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
-#diff-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.grow { flex: 1; }
-#diff-head button:not(.ghost) { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; }
-#diff-head button:not(.ghost):hover { background: var(--hover); }
-#diff-editor { flex: 1; min-height: 0; }
-
-#log { flex: 1; min-height: 0; overflow: auto; padding: 14px 12px 14px 16px; }
-.step { position: relative; padding: 0 0 14px 20px; white-space: pre-wrap; word-break: break-word; }
-.step::before { content: ""; position: absolute; left: 0; top: 5px; width: 9px; height: 9px; border-radius: 50%; background: var(--dot, var(--muted)); }
-.step::after { content: ""; position: absolute; left: 4px; top: 17px; bottom: 0; width: 1px; background: var(--line); }
-.step:last-child::after { display: none; }
-.step.agent { --dot: var(--agent); }
-.step.tool { --dot: var(--editor); font-family: var(--mono); font-size: 12px; }
-.step.result { --dot: var(--ok); color: var(--muted); font-family: var(--mono); font-size: 12px; }
-.step.error { --dot: var(--bad); color: var(--bad); }
-.step strong { font-weight: 650; }
-
-#status { grid-area: status; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 12px; background: var(--panel); border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
-#status-left { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#status-left.error { color: var(--bad); }
-</style>
+<style>${STYLES}</style>
 </head>
 <body>
-<div id="app">
+<div id="app" data-view="center">
   <header id="top">
+    <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path fill="#a699ff" d="M2 25 14 4h5l12 21h-7L16.5 12 9 25z"/><path fill="#6ce0b3" d="m12 26 4.5-8 4.5 8z"/></svg>
     <h1>Agent platform</h1>
+    <span class="sep">/</span>
     <span id="workspace"></span>
+    <span class="grow"></span>
+    <span id="shell"></span><span id="live">Ready</span>
+    <button type="button" class="ghost" id="theme" aria-label="Toggle color theme" title="Toggle color theme">☼</button>
   </header>
-
+  <nav id="mobile"><button data-view="files">Files</button><button data-view="center">Editor</button><button data-view="agent">Agent</button></nav>
   <aside id="files" aria-label="Files">
-    <div class="panel-head"><span>Files</span><button id="refresh" class="ghost" type="button">Refresh</button></div>
+    <div class="panel-head"><span>Explorer</span><div>
+      <button id="new-file" class="ghost" title="New file" aria-label="New file">＋</button>
+      <button id="refresh" class="ghost" title="Refresh files" aria-label="Refresh files">↻</button>
+    </div></div>
     <div id="tree" role="tree"></div>
+    <div class="panel-head history-title"><span>Sessions</span><button class="ghost" id="refresh-sessions" aria-label="Refresh sessions">↻</button></div>
+    <div id="history"></div>
   </aside>
-
   <main id="center">
-    <div id="tabs" role="tablist" aria-label="Open files"></div>
+    <div id="editor-bar"><div id="tabs" role="tablist" aria-label="Open files"></div>
+      <button id="save" class="ghost" type="button" disabled>Save</button></div>
     <div id="editor-wrap">
       <div id="editor"></div>
-      <div id="empty"><p id="empty-text">Loading the editor...</p></div>
+      <div id="empty">
+        <div class="welcome">
+          <svg width="174" height="126" viewBox="0 0 174 126" fill="none" aria-hidden="true">
+            <defs><linearGradient id="surface" x2="0.8" y2="1"><stop stop-color="#b7aaff"/><stop offset="1" stop-color="#6755da"/></linearGradient></defs>
+            <g stroke="currentColor" opacity=".25" stroke-dasharray="3 4"><path d="M4 53l122 68M48 121l122-68M4 90l135-75M35 15l135 75"/></g>
+            <path d="m29 83 58 32 58-32-58-32z" fill="#382f75" stroke="#8779f0"/>
+            <path d="m29 66 58 32 58-32-58-32z" fill="#4c3da2" stroke="#ac9cff"/>
+            <path d="m29 48 58 32 58-32-58-32z" fill="url(#surface)" stroke="#c9bcff"/>
+            <path d="m79 36-16 1 2 9m30 14 16-1-2-9M72 54l30-12" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M141 13v18m-9-9h18M20 34v10m-5-5h10" stroke="#5ed5ad" stroke-width="2.5" stroke-linecap="round"/>
+          </svg>
+          <h2>Workspace</h2><p id="empty-text">Loading the editor…</p>
+          <div id="actions" hidden>
+            <button id="create" type="button"><span>＋</span>Create a file</button>
+            <button id="demo" type="button"><span>▷</span>Run the demo</button>
+            <button id="ask" type="button"><span>↗︎</span>Ask the agent <kbd>Ctrl I</kbd></button>
+          </div>
+        </div>
+      </div>
       <div id="diff" hidden>
         <div id="diff-head">
-          <span id="diff-title"></span>
-          <span class="grow"></span>
+          <span id="diff-title"></span><span class="grow"></span>
           <button id="diff-revert" type="button">Revert this file</button>
           <button id="diff-close" class="ghost" type="button">Close</button>
         </div>
@@ -163,18 +63,9 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .item:focus-
       </div>
     </div>
   </main>
-
   <aside id="agent" aria-label="Agent">
-    <form id="compose">
-      <textarea id="task" rows="3" aria-label="Task for the agent" placeholder="What should the agent do?"></textarea>
-      <div class="controls">
-        <select id="provider" aria-label="Model provider"></select>
-        <button id="run" class="primary" type="submit">Run</button>
-        <button id="cancel" type="button" disabled>Cancel</button>
-        <button id="undo" type="button" hidden>Undo file changes</button>
-      </div>
-      <p class="hint" id="hint"></p>
-    </form>
+    <div class="panel-head"><span>✦ &nbsp; Coding agent</span><button type="button" id="new-chat" class="ghost">＋ New</button></div>
+    <section id="log" aria-live="polite"></section>
     <section id="approval" hidden role="alertdialog" aria-labelledby="approval-reason">
       <p id="approval-reason"></p>
       <pre id="approval-detail"></pre>
@@ -184,16 +75,26 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .item:focus-
       </div>
     </section>
     <section id="changes" hidden aria-label="Files changed by the agent">
-      <span id="changes-title"></span>
+      <div id="changes-head"><span id="changes-title"></span><button id="undo" type="button" class="ghost" hidden>Undo all</button></div>
       <div id="changes-list"></div>
-      <p class="hint">Changes made by shell commands are not listed.</p>
+      <p class="hint">Only file tool changes are tracked.</p>
     </section>
-    <section id="log" aria-live="polite"></section>
+    <form id="compose">
+      <p class="hint" id="hint"></p>
+      <div class="input-box">
+        <textarea id="task" rows="3" maxlength="4000" aria-label="Task for the agent" placeholder="Describe a task…"></textarea>
+        <div class="controls">
+          <select id="provider" aria-label="Model provider"></select>
+          <span class="grow"></span>
+          <button id="run" class="primary" type="submit" title="Ctrl + Enter">Run ↑</button>
+          <button id="cancel" type="button" hidden>Stop</button>
+        </div>
+      </div>
+    </form>
   </aside>
-
   <footer id="status">
-    <span id="status-left"></span>
-    <span id="status-right">Ctrl+S saves</span>
+    <span id="status-left" role="status"></span>
+    <span id="status-right">Ctrl S &nbsp; Save &nbsp;&nbsp;&nbsp; Ctrl Enter &nbsp; Run</span>
   </footer>
 </div>
 
@@ -202,7 +103,7 @@ const token = new URLSearchParams(location.search).get("token") || "";
 const MONACO_BASE = "/s/" + token + "/monaco";
 const $ = (id) => document.getElementById(id);
 const log = $("log");
-const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
 
 let monaco = null;
 let editor = null;
@@ -211,7 +112,7 @@ let sessionId = null;
 let toolCalls = {};
 let pendingRequest = null;
 let running = false;
-let refreshTimer = null;
+
 const expanded = new Set();
 const open = new Map();
 let tabOrder = [];
@@ -261,6 +162,7 @@ function isDirty(entry) {
 }
 
 function refreshStatus() {
+  $("save").disabled = !activePath || running || Boolean(diffPath);
   if (running) {
     setStatus("The agent is working. The editor is read-only until it finishes.", false);
     return;
@@ -288,14 +190,14 @@ async function loadDir(dirPath, container, depth) {
   if (data.entries.length === 0 && depth === 0) {
     const note = document.createElement("div");
     note.className = "note";
-    note.textContent = "This workspace is empty. Ask the agent to create a file.";
+    note.textContent = "No files yet. Use + to create one.";
     container.append(note);
     return;
   }
 
   for (const entry of data.entries) {
     const row = document.createElement("div");
-    row.className = "item";
+    row.className = "item " + entry.type;
     row.dataset.path = entry.path;
     row.style.paddingLeft = 8 + depth * 14 + "px";
     row.tabIndex = 0;
@@ -303,6 +205,7 @@ async function loadDir(dirPath, container, depth) {
 
     const arrow = document.createElement("span");
     arrow.className = "arrow";
+    if (entry.type === "file") arrow.textContent = "◇";
     const name = document.createElement("span");
     name.textContent = entry.name;
     row.append(arrow, name);
@@ -399,10 +302,12 @@ function renderTabs() {
 
 function showEditorOrHint() {
   $("empty").hidden = Boolean(activePath);
-  if (!activePath) $("empty-text").textContent = "Open a file from the list, or ask the agent to create one.";
+  $("actions").hidden = false;
+  if (!activePath) $("empty-text").textContent = "Open a file from the explorer or start here.";
 }
 
 function activate(p) {
+  view("center");
   if (diffPath) closeDiff();
   const previous = activePath ? open.get(activePath) : null;
   if (previous && editor) previous.viewState = editor.saveViewState();
@@ -429,9 +334,10 @@ async function openFile(p) {
   setStatus("Opening " + p + "...", false);
   try {
     const data = await getJson("/api/file?path=" + encodeURIComponent(p));
+    if (open.has(p)) { activate(p); return; }
     const uri = monaco.Uri.from({ scheme: "workspace", path: "/" + p });
     const model = monaco.editor.createModel(data.content, undefined, uri);
-    open.set(p, { model: model, savedVersion: model.getAlternativeVersionId(), viewState: null });
+    open.set(p, { disk: data.content, model: model, savedVersion: model.getAlternativeVersionId(), viewState: null });
     model.onDidChangeContent(() => {
       renderTabs();
       refreshStatus();
@@ -475,12 +381,17 @@ async function saveActive() {
     setStatus("Wait for the agent to finish before saving.", true);
     return;
   }
+  if (diffPath) return;
+  const p = activePath;
+  const content = entry.model.getValue();
   const versionAtSave = entry.model.getAlternativeVersionId();
   try {
-    await api("/api/save", { path: activePath, content: entry.model.getValue() });
+    await api("/api/save", { path: p, content, expected: entry.disk });
+    entry.disk = content;
     entry.savedVersion = versionAtSave;
     renderTabs();
-    setStatus("Saved " + activePath, false);
+    setStatus("Saved " + p, false);
+    if (sessionId) loadChanges();
   } catch (error) {
     setStatus(error.message, true);
   }
@@ -495,12 +406,14 @@ async function reloadOpenFiles() {
     }
     try {
       const data = await getJson("/api/file?path=" + encodeURIComponent(p));
+      if (open.get(p) !== entry || isDirty(entry)) continue;
+      entry.disk = data.content;
       if (data.content !== entry.model.getValue()) {
         entry.model.setValue(data.content);
         entry.savedVersion = entry.model.getAlternativeVersionId();
       }
     } catch (error) {
-      if (error.status === 404) closeTab(p, true);
+      if (error.status === 404 && open.get(p) === entry && !isDirty(entry)) closeTab(p, true);
     }
   }
   renderTabs();
@@ -515,11 +428,6 @@ async function refreshWorkspace() {
   } catch (error) {
     setStatus(error.message, true);
   }
-}
-
-function scheduleRefresh() {
-  clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(refreshWorkspace, 250);
 }
 
 function loadMonaco() {
@@ -540,7 +448,7 @@ function loadMonaco() {
 }
 
 function themeName() {
-  return darkQuery.matches ? "platform-dark" : "platform-light";
+  return theme.classList.contains("light") ? "platform-light" : "platform-dark";
 }
 
 function createEditor() {
@@ -548,7 +456,7 @@ function createEditor() {
     base: "vs-dark",
     inherit: true,
     rules: [],
-    colors: { "editor.background": "#181d25", "editorGutter.background": "#181d25" }
+    colors: { "editor.background": "#101116", "editorGutter.background": "#101116" }
   });
   monaco.editor.defineTheme("platform-light", {
     base: "vs",
@@ -568,7 +476,7 @@ function createEditor() {
     padding: { top: 8 },
     readOnly: running
   });
-  darkQuery.addEventListener("change", () => monaco.editor.setTheme(themeName()));
+
 }
 
 /* ---------- changes and diff ---------- */
@@ -599,11 +507,15 @@ async function showDiff(file) {
     setStatus("The editor is still loading.", true);
     return;
   }
+  if (diffPath) closeDiff();
+  const id = sessionId;
   try {
     const modified = await getJson("/api/file?path=" + encodeURIComponent(file.path));
     const originalText =
-      file.status === "created" ? "" : (await getJson("/api/original?path=" + encodeURIComponent(file.path))).content;
+      file.status === "created" ? "" : (await getJson("/api/original?sessionId=" + encodeURIComponent(id) + "&path=" + encodeURIComponent(file.path))).content;
 
+    if (sessionId !== id || diffPath) return;
+    view("center");
     if (!diffEditor) {
       diffEditor = monaco.editor.createDiffEditor($("diff-editor"), {
         automaticLayout: true,
@@ -637,6 +549,7 @@ async function showDiff(file) {
     $("diff-title").textContent = file.path + (file.status === "created" ? " (new file)" : " (changed by the agent)");
     $("diff-revert").textContent = file.status === "created" ? "Delete this file" : "Revert this file";
     $("diff").hidden = false;
+    $("save").disabled = true;
     highlightChanges();
     setStatus("Reviewing changes to " + file.path, false);
   } catch (error) {
@@ -647,6 +560,8 @@ async function showDiff(file) {
 function renderChanges(files) {
   if (diffPath && !files.some((file) => file.path === diffPath)) closeDiff();
   $("changes").hidden = files.length === 0;
+  log.scrollTop = log.scrollHeight;
+  $("undo").hidden = !files.length || running;
   $("changes-title").textContent = files.length === 1 ? "1 file changed" : files.length + " files changed";
 
   const list = $("changes-list");
@@ -680,14 +595,30 @@ function renderChanges(files) {
 
 async function loadChanges() {
   try {
-    const data = await getJson("/api/changes");
-    renderChanges(data.files);
+    const id = sessionId;
+    if (!id) return;
+    const data = await getJson("/api/changes?sessionId=" + encodeURIComponent(id));
+    if (sessionId === id) renderChanges(data.files);
   } catch (error) {
     setStatus(error.message, true);
   }
 }
 
 /* ---------- agent panel ---------- */
+
+let canResume = false;
+let originalProvider = "";
+let loadingSession = false;
+const theme = document.documentElement;
+theme.classList.toggle("light", localStorage.getItem("theme") === "light");
+
+function view(name) {
+  $("app").dataset.view = name;
+  requestAnimationFrame(() => {
+    if (editor) editor.layout();
+    if (diffEditor) diffEditor.layout();
+  });
+}
 
 function addStep(kind, text, label) {
   const row = document.createElement("div");
@@ -697,29 +628,30 @@ function addStep(kind, text, label) {
     strong.textContent = label;
     row.append(strong, " ");
   }
-  row.append(text);
+  if (text.length > 200 && (kind === "tool" || kind === "result")) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = preview(text, 100);
+    const pre = document.createElement("pre");
+    pre.textContent = text;
+    details.append(summary, pre);
+    row.append(details);
+  } else row.append(text);
   log.append(row);
-  row.scrollIntoView({ block: "end" });
+  log.scrollTop = log.scrollHeight;
 }
 
 function setRunning(value) {
   running = value;
-  $("run").disabled = value;
-  $("cancel").disabled = !value;
-  $("task").disabled = value;
-  $("provider").disabled = value;
+  for (const id of ["new-chat", "new-file", "create", "ask", "demo", "task", "provider", "run", "diff-revert"]) {
+    $(id).disabled = value;
+  }
+  $("run").hidden = value;
+  $("cancel").hidden = !value;
+  $("live").textContent = value ? "Running" : "Ready";
+  $("live").classList.toggle("busy", value);
   if (editor) editor.updateOptions({ readOnly: value });
   refreshStatus();
-}
-
-function showApproval(event) {
-  const call = toolCalls[event.toolCallId];
-  pendingRequest = event.requestId;
-  $("approval-reason").textContent = event.reason;
-  const detail = call ? JSON.stringify(call.input, null, 2) : "";
-  $("approval-detail").textContent = detail.length > 1000 ? detail.slice(0, 1000) + "\n...[truncated]" : detail;
-  $("approval").hidden = false;
-  $("allow").focus();
 }
 
 function hideApproval() {
@@ -727,95 +659,232 @@ function hideApproval() {
   $("approval").hidden = true;
 }
 
+function showApproval(event) {
+  const call = toolCalls[event.toolCallId];
+  pendingRequest = event.requestId;
+  $("approval-reason").textContent = event.reason;
+  $("approval-detail").textContent = JSON.stringify(call.input, null, 2);
+  $("approval").hidden = false;
+  log.scrollTop = log.scrollHeight;
+  $("live").textContent = "Review";
+  $("allow").disabled = $("deny").disabled = false;
+}
+
 async function answer(allow) {
   if (!pendingRequest) return;
   const requestId = pendingRequest;
-  hideApproval();
+  $("allow").disabled = $("deny").disabled = true;
   try {
-    await api("/api/approve", { requestId: requestId, allow: allow });
+    await api("/api/approve", { requestId, allow });
+    if (pendingRequest === requestId) hideApproval();
   } catch (error) {
     addStep("error", error.message);
+    $("allow").disabled = $("deny").disabled = false;
   }
 }
 
-function finish() {
-  setRunning(false);
+function resetLog() {
+  log.textContent = "";
+  toolCalls = Object.create(null);
+  canResume = false;
   hideApproval();
-  if (source) {
-    source.close();
-    source = null;
-  }
-  $("undo").hidden = !sessionId;
-  refreshWorkspace();
-  loadChanges();
 }
 
-function handle(event) {
+function updateHint() {
+  const name = $("provider").value;
+  const continuation = canResume && originalProvider === name;
+  const hints = {
+    demo: "Scripted demo · Creates a sample file after approval. No AI.",
+    openrouter: "OpenRouter · Set OPENROUTER_API_KEY and AGENT_MODEL.",
+    anthropic: "Anthropic · Set ANTHROPIC_API_KEY in your terminal.",
+    compatible: "Chat Completions · Set AGENT_MODEL and your endpoint in the terminal."
+  };
+  $("hint").textContent = continuation && name !== "demo"
+    ? "Following up on this session. Choose New to start fresh." : hints[name];
+  $("task").placeholder = name === "demo" ? "Run the sample task…" : continuation ? "Ask a follow-up…" : "Describe a task…";
+}
+
+function handle(event, replay = false) {
   switch (event.type) {
     case "session.started":
-      addStep("session", "Started");
+      originalProvider = event.provider || "demo";
+      $("provider").value = originalProvider;
+      addStep("user", event.task || "Saved session");
       break;
     case "agent.message":
       addStep("agent", event.text);
       break;
     case "tool.requested":
       toolCalls[event.toolCallId] = event;
-      addStep("tool", preview(JSON.stringify(event.input), 160), event.name);
+      addStep("tool", JSON.stringify(event.input, null, 2), event.name);
       break;
     case "approval.requested":
-      showApproval(event);
+      if (!replay) showApproval(event);
       break;
     case "tool.completed":
       hideApproval();
-      addStep(event.isError ? "error" : "result", preview(event.output, 240));
-      if (!event.isError) scheduleRefresh();
+      if (!replay) $("live").textContent = "Running";
+      addStep(event.isError ? "error" : "result", event.output);
       break;
     case "session.completed":
-      addStep("session", "Completed");
-      finish();
+    case "session.failed": {
+      canResume = event.type === "session.completed";
+      const usage = (event.inputTokens || 0) + (event.outputTokens || 0);
+      const stats = event.iterations ? " · " + event.iterations + " calls" + (usage ? " · " + usage + " tokens" : "") : "";
+      addStep(canResume ? "session" : "error", (canResume ? "Completed" : event.error) + stats);
+      if (!replay) {
+        if (source) source.close();
+        source = null;
+        setRunning(false);
+        hideApproval();
+        refreshWorkspace();
+        loadChanges();
+        loadHistory();
+        updateHint();
+      }
       break;
-    case "session.failed":
-      addStep("error", "Failed: " + event.error);
-      finish();
-      break;
+    }
   }
 }
 
 function connect() {
   if (source) source.close();
-  source = new EventSource("/api/events?token=" + encodeURIComponent(token));
-  source.onopen = () => {
-    log.textContent = "";
-    toolCalls = {};
+  const stream = new EventSource("/api/events?sessionId=" + encodeURIComponent(sessionId) + "&token=" + encodeURIComponent(token));
+  source = stream;
+  stream.onopen = resetLog;
+  stream.onmessage = message => {
+    const event = JSON.parse(message.data);
+    if (source === stream && event.sessionId === sessionId) handle(event);
   };
-  source.onmessage = (message) => handle(JSON.parse(message.data));
+  stream.onerror = () => {
+    if (stream !== source) return;
+    if (stream.readyState === EventSource.CLOSED) {
+      setRunning(false);
+      hideApproval();
+      addStep("error", "Connection closed. Refresh to check the current run.");
+    } else setStatus("Reconnecting to the agent…", true);
+  };
 }
 
-function updateHint() {
-  $("hint").textContent =
-    $("provider").value === "demo" ? "Demo mode: the model is scripted and ignores your task. No AI is used." : "";
-}
-
-$("compose").addEventListener("submit", async (submitEvent) => {
-  submitEvent.preventDefault();
-  const task = $("task").value.trim();
-  if (!task) return;
-  log.textContent = "";
-  toolCalls = {};
-  $("undo").hidden = true;
-  closeDiff();
-  $("changes").hidden = true;
-  hideApproval();
-  setRunning(true);
+async function loadHistory() {
   try {
-    const data = await api("/api/run", { task: task, provider: $("provider").value });
+    const { sessions } = await getJson("/api/sessions");
+    const list = $("history");
+    list.replaceChildren();
+    if (!sessions.length) {
+      const note = document.createElement("div");
+      note.className = "note";
+      note.textContent = "No saved sessions yet.";
+      list.append(note);
+    }
+    for (const session of sessions) {
+      const row = document.createElement("button");
+      row.className = "past " + session.status + (session.sessionId === sessionId ? " active" : "");
+      row.textContent = session.task;
+      row.title = session.task + " · " + session.status;
+      const meta = document.createElement("small");
+      meta.textContent = session.provider + " · " + new Date(session.startedAt).toLocaleString(undefined, {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"});
+      row.append(meta);
+      row.onclick = () => openSession(session.sessionId);
+      list.append(row);
+    }
+  } catch (error) { setStatus(error.message, true); }
+}
+
+async function openSession(id) {
+  if (running || loadingSession) return;
+  loadingSession = true;
+  try {
+    const data = await getJson("/api/session?sessionId=" + encodeURIComponent(id));
+    if (running) return;
+    sessionId = id;
+    closeDiff();
+    renderChanges([]);
+    resetLog();
+    view("agent");
+    if (data.running) {
+      setRunning(true);
+      connect();
+    } else {
+      for (const event of data.events) handle(event, true);
+      updateHint();
+      await loadChanges();
+    }
+    await loadHistory();
+  } catch (error) { setStatus(error.message, true); }
+  finally { loadingSession = false; }
+}
+
+function newChat() {
+  if (running || loadingSession) return;
+  sessionId = null;
+  resetLog();
+  closeDiff();
+  renderChanges([]);
+  $("task").value = "";
+  updateHint();
+  loadHistory();
+  view("agent");
+  $("task").focus();
+}
+
+$("compose").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (running || loadingSession) return;
+  const provider = $("provider").value;
+  const task = provider === "demo" ? "Create and verify a sample file" : $("task").value.trim();
+  if (!task) { $("task").focus(); return; }
+  if (provider === "demo" && $("task").value.trim() && !confirm("Demo ignores typed instructions. Run the sample task instead?")) return;
+  if ([...open.values()].some(isDirty)) {
+    setStatus("Please save or close unsaved files before starting a run.", true);
+    return;
+  }
+  const parentId = canResume && originalProvider === provider && provider !== "demo" ? sessionId : undefined;
+  setRunning(true);
+  view("agent");
+  try {
+    const data = await api("/api/run", { task, provider, parentId });
     sessionId = data.sessionId;
+    if (provider !== "demo") $("task").value = "";
+    closeDiff();
+    renderChanges([]);
+    resetLog();
     connect();
   } catch (error) {
     addStep("error", error.message);
     setRunning(false);
   }
 });
+
+async function createFile() {
+  if (!editor || running) return;
+  const name = prompt("File path in an existing workspace folder", "untitled.txt");
+  if (!name || !name.trim()) return;
+  try {
+    const path = name.trim().replaceAll("\\", "/");
+    await api("/api/save", { path, content: "", expected: null });
+    await refreshWorkspace();
+    await openFile(path);
+  } catch (error) { setStatus(error.message, true); }
+}
+$("create").onclick = $("new-file").onclick = createFile;
+$("save").onclick = saveActive;
+$("theme").onclick = () => {
+  const light = theme.classList.toggle("light");
+  localStorage.setItem("theme", light ? "light" : "dark");
+  if (monaco) monaco.editor.setTheme(themeName());
+};
+$("ask").onclick = () => { view("agent"); $("task").focus(); };
+$("demo").onclick = () => {
+  $("provider").value = "demo";
+  updateHint();
+  $("compose").requestSubmit();
+};
+$("refresh-sessions").onclick = loadHistory;
+$("new-chat").onclick = newChat;
+for (const button of document.querySelectorAll("#mobile button")) {
+  button.onclick = () => view(button.dataset.view);
+}
 
 $("allow").addEventListener("click", () => answer(true));
 $("deny").addEventListener("click", () => answer(false));
@@ -831,7 +900,7 @@ $("diff-revert").addEventListener("click", async () => {
     : "Revert " + p + " to how it was before the agent changed it?";
   if (!confirm(question)) return;
   try {
-    await api("/api/revert", { path: p });
+    await api("/api/revert", { path: p, sessionId });
     closeDiff();
     await refreshWorkspace();
     await loadChanges();
@@ -843,7 +912,7 @@ $("diff-revert").addEventListener("click", async () => {
 
 $("cancel").addEventListener("click", async () => {
   try {
-    await api("/api/cancel");
+    await api("/api/cancel?sessionId=" + encodeURIComponent(sessionId));
   } catch (error) {
     addStep("error", error.message);
   }
@@ -851,9 +920,11 @@ $("cancel").addEventListener("click", async () => {
 
 $("undo").addEventListener("click", async () => {
   try {
+    if (!confirm("Restore all files changed by this run?")) return;
     const data = await api("/api/undo", { sessionId: sessionId });
     addStep("session", data.restored.length > 0 ? "Restored " + data.restored.length + " file(s)" : "Nothing to undo");
     $("undo").hidden = true;
+    closeDiff();
     await refreshWorkspace();
     await loadChanges();
   } catch (error) {
@@ -862,7 +933,16 @@ $("undo").addEventListener("click", async () => {
 });
 
 window.addEventListener("keydown", (event) => {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+  if (!(event.ctrlKey || event.metaKey)) return;
+  if (event.key === "Enter" && event.target === $("task")) {
+    event.preventDefault();
+    $("compose").requestSubmit();
+  }
+  if (event.key.toLowerCase() === "i") {
+    event.preventDefault();
+    $("ask").click();
+  }
+  if (event.key.toLowerCase() === "s") {
     event.preventDefault();
     saveActive();
   }
@@ -880,20 +960,22 @@ window.addEventListener("beforeunload", (event) => {
 async function init() {
   try {
     const state = await getJson("/api/state");
-    $("workspace").textContent = state.workspace;
+    $("workspace").textContent = state.workspace.split(/[\\/]/).pop() || state.workspace;
+    $("shell").textContent = state.shell === "docker" ? "Docker · read only" : state.shell === "ask" ? "Host shell" : "Shell off";
     $("workspace").title = state.workspace;
     for (const name of state.providers) {
       const option = document.createElement("option");
       option.value = name;
-      option.textContent = name;
+      option.textContent = ({ demo: "Demo", anthropic: "Anthropic", openrouter: "OpenRouter", compatible: "OpenAI compatible" })[name] || name;
       $("provider").append(option);
     }
     $("provider").value = state.defaultProvider;
     updateHint();
+    await loadHistory();
     if (state.sessionId) {
       sessionId = state.sessionId;
-      setRunning(state.running);
-      connect();
+      if (state.running) { setRunning(true); view("agent"); connect(); }
+      else await openSession(sessionId);
     }
   } catch (error) {
     addStep("error", "Could not reach the server. Open the URL printed in the terminal.");

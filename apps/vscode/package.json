@@ -1,0 +1,52 @@
+{
+  "name": "agent-platform-vscode",
+  "publisher": "kailashrawat04",
+  "displayName": "Agent Platform",
+  "version": "1.0.0",
+  "description": "Run a coding task or undo an agent run from a trusted VS Code folder.",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./extension.cjs",
+  "categories": [
+    "Other"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "agentPlatform.run",
+        "title": "Agent Platform: Run Task"
+      },
+      {
+        "command": "agentPlatform.resume",
+        "title": "Agent Platform: Continue Session"
+      },
+      {
+        "command": "agentPlatform.list",
+        "title": "Agent Platform: List Sessions"
+      },
+      {
+        "command": "agentPlatform.undo",
+        "title": "Agent Platform: Undo Session"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node --test extension.test.cjs",
+    "typecheck": "node --check extension.cjs && node --check build.mjs"
+  },
+  "devDependencies": {
+    "@platform/cli": "workspace:*",
+    "fflate": "0.8.2"
+  }
+}

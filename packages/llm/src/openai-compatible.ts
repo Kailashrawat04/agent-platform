@@ -1,4 +1,5 @@
-﻿import type {
+﻿import { setTimeout as sleep } from "node:timers/promises";
+import type {
   CompletionRequest,
   CompletionResponse,
   ContentBlock,
@@ -48,7 +49,10 @@ export function toOpenAIMessages(system: string | undefined, messages: Message[]
     }
 
     if (message.role === "assistant") {
-      const text = message.content.filter(isText).map((block) => block.text).join("");
+      const text = message.content
+        .filter(isText)
+        .map((block) => block.text)
+        .join("");
       const calls: OpenAIToolCall[] = message.content.filter(isToolUse).map((block) => ({
         id: block.id,
         type: "function",
@@ -71,7 +75,10 @@ export function toOpenAIMessages(system: string | undefined, messages: Message[]
         });
       }
     }
-    const text = message.content.filter(isText).map((block) => block.text).join("");
+    const text = message.content
+      .filter(isText)
+      .map((block) => block.text)
+      .join("");
     if (text) out.push({ role: "user", content: text });
   }
   return out;
@@ -121,7 +128,12 @@ export function fromOpenAIResponse(data: OpenAIChatResponse): CompletionResponse
   const hasToolUse = content.some((block) => block.type === "tool_use");
   return {
     content,
-    stopReason: hasToolUse ? "tool_use" : mapFinishReason(choice.finish_reason),
+    stopReason:
+      choice.finish_reason === "length"
+        ? "max_tokens"
+        : hasToolUse
+          ? "tool_use"
+          : mapFinishReason(choice.finish_reason),
     usage: {
       inputTokens: data.usage?.prompt_tokens ?? 0,
       outputTokens: data.usage?.completion_tokens ?? 0,
@@ -168,9 +180,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
     for (let attempt = 0; ; attempt++) {
       const response = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
         method: "POST",
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
+          ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
           ...headers,
         },
         body: JSON.stringify(body),
@@ -178,16 +191,31 @@ export class OpenAICompatibleProvider implements LLMProvider {
       });
 
       if (response.ok) {
-        return fromOpenAIResponse((await response.json()) as OpenAIChatResponse);
+        const data = (await response.json()) as OpenAIChatResponse;
+        // Keep the public converter tolerant, but never execute broken tool calls.
+        for (const call of data.choices?.[0]?.message?.tool_calls ?? []) {
+          const args: unknown = JSON.parse(call.function.arguments || "{}");
+          if (!call.id || !call.function.name || !args || typeof args !== "object" || Array.isArray(args)) {
+            throw new Error("The provider returned an invalid tool call");
+          }
+        }
+        return fromOpenAIResponse(data);
       }
 
       const retryable = response.status === 429 || response.status >= 500;
       if (retryable && attempt < maxRetries) {
-        await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
+        await response.body?.cancel();
+        await sleep(500 * 2 ** attempt, undefined, { signal });
         continue;
       }
-      const detail = (await response.text()).slice(0, 500);
-      throw new Error(`Provider error ${response.status}: ${detail}`);
+      await response.body?.cancel();
+      const hint =
+        response.status === 401
+          ? "Check the API key."
+          : response.status === 429
+            ? "Check quota or try again later."
+            : "Check the endpoint and model settings.";
+      throw new Error(`Provider error ${response.status}. ${hint}`);
     }
   }
 }

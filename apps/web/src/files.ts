@@ -1,6 +1,6 @@
 import { readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { resolveInWorkspace } from "@platform/tools";
+import { isPrivateName, PrivatePathError, resolveInWorkspace } from "@platform/tools";
 
 export const MAX_EDITABLE_BYTES = 1_000_000;
 
@@ -35,6 +35,7 @@ async function resolveOrFail(workspace: string, requested: string): Promise<stri
   try {
     return await resolveInWorkspace(workspace, requested || ".");
   } catch (error) {
+    if (error instanceof PrivatePathError) throw new FileError(403, error.message);
     throw new FileError(400, error instanceof Error ? error.message : String(error));
   }
 }
@@ -66,7 +67,7 @@ export async function listDirectory(workspace: string, requested: string): Promi
 
   const result: TreeEntry[] = [];
   for (const entry of entries) {
-    if (entry.isSymbolicLink()) continue;
+    if (entry.isSymbolicLink() || isPrivateName(entry.name)) continue;
     const entryPath = toPosix(path.relative(root, path.join(dir, entry.name)));
     if (entry.isDirectory()) {
       if (!HIDDEN_FOLDERS.has(entry.name)) result.push({ name: entry.name, path: entryPath, type: "dir" });
@@ -97,7 +98,8 @@ export async function readTextFile(
   if (info.size > MAX_EDITABLE_BYTES) throw new FileError(413, "This file is too large to open (limit 1 MB)");
 
   const buffer = await readFile(file);
-  if (buffer.includes(0)) throw new FileError(415, "Binary files cannot be opened here");
+  if (buffer.includes(0) || !Buffer.from(buffer.toString()).equals(buffer))
+    throw new FileError(415, "Binary files cannot be opened here");
   return { content: buffer.toString("utf8"), size: info.size };
 }
 
@@ -105,6 +107,7 @@ export async function saveTextFile(
   workspace: string,
   requested: string,
   content: string,
+  expected?: string | null,
 ): Promise<{ size: number }> {
   const size = Buffer.byteLength(content, "utf8");
   if (size > MAX_EDITABLE_BYTES) throw new FileError(413, "This file is too large to save (limit 1 MB)");
@@ -118,8 +121,14 @@ export async function saveTextFile(
   }
 
   try {
-    await writeFile(file, content, "utf8");
+    if (typeof expected === "string") {
+      const current = await readTextFile(workspace, requested);
+      if (current.content !== expected)
+        throw new FileError(409, "File changed on disk. Reopen it before saving.");
+    }
+    await writeFile(file, content, { encoding: "utf8", flag: expected === null ? "wx" : "w" });
   } catch (error) {
+    if (errorCode(error) === "EEXIST") throw new FileError(409, "File already exists");
     if (errorCode(error) === "ENOENT") throw new FileError(400, "The folder for this file does not exist");
     throw error;
   }

@@ -3,3 +3,6 @@ dist
 .env
 agent-sandbox/
 .agent-data/
+.env.*
+!.env.example
+*.log

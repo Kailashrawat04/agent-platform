@@ -10,6 +10,7 @@ import type {
 import type { Event } from "@platform/protocol";
 import { getTool, runTool, tools } from "@platform/tools";
 import type { ToolResult } from "@platform/tools";
+import { modelContext, type Turn } from "./context.js";
 import { toToolDefinition } from "./definitions.js";
 import { defaultPolicy } from "./policy.js";
 import type { Policy } from "./policy.js";
@@ -32,6 +33,12 @@ export interface AgentOptions {
   /** Called when a tool needs approval. Return true to allow it. */
   requestApproval: (request: ApprovalRequest) => Promise<boolean>;
   system?: string;
+  providerName?: string;
+  parentId?: string;
+  history?: Turn[];
+  contextChars?: number;
+  /** Applications disable shell access unless explicitly enabled by the operator. */
+  shell?: "off" | "ask" | "docker";
   maxIterations?: number;
   policy?: Policy;
   onEvent?: (event: Event) => void;
@@ -39,7 +46,7 @@ export interface AgentOptions {
   /** Use a caller-chosen session id, for example to key saved sessions and checkpoints. */
   sessionId?: string;
   /** Called with the absolute path just before a tool creates or changes a file. */
-  onBeforeWrite?: (absolutePath: string) => Promise<void>;
+  onBeforeWrite?: (absolutePath: string, nextContent: string) => Promise<void>;
 }
 
 export interface AgentResult {
@@ -62,7 +69,10 @@ export async function runAgent(task: string, options: AgentOptions): Promise<Age
   const sessionId = options.sessionId ?? randomUUID();
   const policy = options.policy ?? defaultPolicy;
   const maxIterations = options.maxIterations ?? 20;
-  const definitions = tools.map(toToolDefinition);
+  const definitions = tools
+    .filter((t) => options.shell !== "off" || t.permission !== "execute")
+    .map(toToolDefinition);
+  const totals = { iterations: 0, inputTokens: 0, outputTokens: 0 };
   const messages: Message[] = [{ role: "user", content: task }];
   let finalText = "";
 
@@ -93,7 +103,11 @@ export async function runAgent(task: string, options: AgentOptions): Promise<Age
 
     const tool = getTool(call.name);
     if (tool) {
-      const decision = policy(tool, call.input);
+      let decision = policy(tool, call.input);
+      if (tool.permission === "execute" && options.shell) {
+        if (options.shell === "off") decision = "deny";
+        else if (decision === "allow") decision = "ask";
+      }
       if (decision === "deny") {
         return completeCall(call.id, {
           output: `${call.name} is not allowed by policy.`,
@@ -102,7 +116,12 @@ export async function runAgent(task: string, options: AgentOptions): Promise<Age
       }
       if (decision === "ask") {
         const requestId = randomUUID();
-        const reason = `${call.name} wants ${tool.permission} access`;
+        const reason =
+          tool.permission === "execute"
+            ? options.shell === "docker"
+              ? "Run inside Docker with read access to the whole project?"
+              : "Run on your computer with your user permissions?"
+            : `${call.name} wants ${tool.permission} access`;
         emit({ type: "approval.requested", requestId, toolCallId: call.id, reason });
         const approved = await options.requestApproval({
           requestId,
@@ -120,33 +139,53 @@ export async function runAgent(task: string, options: AgentOptions): Promise<Age
       }
     }
 
+    options.signal?.throwIfAborted();
     return completeCall(
       call.id,
       await runTool(call.name, call.input, {
         workspace: options.workspace,
         onBeforeWrite: options.onBeforeWrite,
+        isolated: options.shell === "docker",
+        signal: options.signal,
       }),
     );
   };
 
-  emit({ type: "session.started" });
+  emit({
+    type: "session.started",
+    task,
+    workspace: options.workspace,
+    provider: options.providerName,
+    parentId: options.parentId,
+  });
+  const cancelled = () => {
+    emit({ type: "session.failed", error: "Cancelled", ...totals });
+    return finish("aborted", totals.iterations);
+  };
 
   try {
     for (let iteration = 1; iteration <= maxIterations; iteration++) {
-      if (options.signal?.aborted) {
-        emit({ type: "session.failed", error: "Cancelled" });
-        return finish("aborted", iteration - 1);
-      }
+      if (options.signal?.aborted) return cancelled();
+      totals.iterations = iteration;
 
       const response = await options.provider.complete({
         system: options.system ?? DEFAULT_SYSTEM_PROMPT,
-        messages: [...messages],
+        messages: modelContext(options.history ?? [], messages, options.contextChars),
         tools: definitions,
         signal: options.signal,
       });
+      totals.inputTokens += response.usage.inputTokens;
+      totals.outputTokens += response.usage.outputTokens;
+      if (options.signal?.aborted) return cancelled();
+      if (response.stopReason === "max_tokens")
+        throw new Error("Model output was cut off. Try a smaller task.");
+      if (!response.content.length) throw new Error("The provider returned an empty response");
       messages.push({ role: "assistant", content: response.content });
 
-      const text = response.content.filter(isText).map((block) => block.text).join("\n");
+      const text = response.content
+        .filter(isText)
+        .map((block) => block.text)
+        .join("\n");
       if (text) {
         finalText = text;
         emit({ type: "agent.message", text });
@@ -154,21 +193,25 @@ export async function runAgent(task: string, options: AgentOptions): Promise<Age
 
       const calls = response.content.filter(isToolUse);
       if (calls.length === 0) {
-        emit({ type: "session.completed" });
+        emit({ type: "session.completed", ...totals });
         return finish("completed", iteration);
       }
 
       const results: ToolResultBlock[] = [];
       for (const call of calls) {
+        if (options.signal?.aborted) return cancelled();
         results.push(await executeToolCall(call));
+        if (options.signal?.aborted) return cancelled();
       }
       messages.push({ role: "user", content: results });
     }
 
-    emit({ type: "session.failed", error: `Stopped after ${maxIterations} iterations` });
+    emit({ type: "session.failed", ...totals, error: `Stopped after ${maxIterations} iterations` });
     return finish("max_iterations", maxIterations);
   } catch (error) {
+    if (options.signal?.aborted) return cancelled();
     emit({
+      ...totals,
       type: "session.failed",
       error: error instanceof Error ? error.message : String(error),
     });

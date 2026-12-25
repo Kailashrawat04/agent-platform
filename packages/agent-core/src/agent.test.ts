@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +7,7 @@ import { FakeProvider, textResponse, toolUseResponse } from "@platform/llm";
 import type { LLMProvider } from "@platform/llm";
 import { tools } from "@platform/tools";
 import { runAgent, toToolDefinition } from "./index.js";
+import { modelContext } from "./context.js";
 
 let workspace: string;
 
@@ -152,10 +153,7 @@ test("emits events in order", async () => {
 });
 
 test("reports an unknown tool back to the model instead of crashing", async () => {
-  const provider = new FakeProvider([
-    toolUseResponse("t1", "nope", {}),
-    textResponse("done"),
-  ]);
+  const provider = new FakeProvider([toolUseResponse("t1", "nope", {}), textResponse("done")]);
 
   const result = await runAgent("use a missing tool", {
     provider,
@@ -203,4 +201,65 @@ test("toToolDefinition converts a zod schema to JSON Schema", () => {
   assert.equal(schema.type, "object");
   assert.ok(schema.properties && "path" in schema.properties);
   assert.deepEqual(schema.required, ["path"]);
+});
+
+test("context trimming keeps the task and matching tool-result IDs", () => {
+  const context = modelContext(
+    [{ task: "old", reply: "x".repeat(999) }],
+    [
+      { role: "user", content: "task" },
+      { role: "assistant", content: [{ type: "tool_use", id: "old", name: "read_file", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", toolUseId: "old", content: "a".repeat(1000) }] },
+      { role: "assistant", content: [{ type: "tool_use", id: "new", name: "read_file", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", toolUseId: "new", content: "result" }] },
+    ],
+    450,
+  );
+  assert.ok(JSON.stringify(context).length <= 450);
+  assert.equal(context.length, 3);
+  assert.match(JSON.stringify(context[0]), /task/);
+  assert.doesNotMatch(JSON.stringify(context), /"old"/);
+  assert.match(JSON.stringify(context[2]), /"toolUseId":"new"/);
+});
+
+test("shell off removes the tool definition and also denies an unsolicited call", async () => {
+  const provider = new FakeProvider([
+    toolUseResponse("s", "run_command", { command: "node -v" }),
+    textResponse("done"),
+  ]);
+  await runAgent("test", { provider, workspace, shell: "off", requestApproval: async () => assert.fail() });
+  assert.ok(!provider.requests[0]?.tools?.some((t) => t.name === "run_command"));
+  assert.match(JSON.stringify(provider.requests[1]?.messages), /not allowed/);
+});
+
+test("a cancelled approval never writes or proceeds to a second tool", async () => {
+  const abort = new AbortController();
+  const first = toolUseResponse("1", "write_file", { path: "a", content: "a" });
+  first.content.push({ type: "tool_use", name: "write_file", input: { path: "b", content: "b" }, id: "2" });
+  const result = await runAgent("cancel", {
+    provider: new FakeProvider([first]),
+    workspace,
+    signal: abort.signal,
+    requestApproval: async () => {
+      abort.abort();
+      return true;
+    },
+  });
+  assert.equal(result.stopped, "aborted");
+  await assert.rejects(access(path.join(workspace, "a")));
+  await assert.rejects(access(path.join(workspace, "b")));
+});
+
+test("the agent rejects a truncated model response before it can execute tools", async () => {
+  const response = toolUseResponse("1", "write_file", { path: "a", content: "incomplete" });
+  response.stopReason = "max_tokens";
+  await assert.rejects(
+    runAgent("go", {
+      provider: new FakeProvider([response]),
+      workspace,
+      requestApproval: async () => true,
+    }),
+    /cut off/,
+  );
+  await assert.rejects(access(path.join(workspace, "a")));
 });
